@@ -180,13 +180,14 @@ moving it into place; do not edit the files by hand.
 New project on the existing server (the usual case):
 
 1. DNS: an A record `<domain>` → server IP (DigitalOcean DNS or the registrar of the domain).
-2. Database: create `<name>` (or `DATABASE_NAME`) in the existing cluster in the DigitalOcean
-   console. Projects use the cluster admin user: DigitalOcean API cannot grant privileges to
-   other users.
+2. Database: `pc dbuser` creates the database `<name>` (or `DATABASE_NAME`) in the cluster and
+   the project's own user (`DATABASE_USER`, default `<name>`) that owns it, and writes
+   `DATABASE_*` into `env.prod`. Never use the cluster admin (`doadmin`) as `DATABASE_USER`.
 3. Do **not** run `initprod` / `deploybalancer`: they reinstall Docker and the shared balancer.
 
 `pc initinfra` automates DNS + database + firewall. It needs `DO_TOKEN` in
-`~/environment/env.deploy` (section 4.4) and `DATABASE_USER=<cluster admin user>` in `env.prod` (`PG_CLUSTER_NAME` defaults to `communal-db`;
+`~/environment/env.deploy` (section 4.4; the token must be able to read database credentials,
+`database:view_credentials`) and an `env.prod` (`PG_CLUSTER_NAME` defaults to `communal-db`;
 the database is `DATABASE_NAME`, default `<name>`). Before creating anything it lists the droplets
 of the account and asks which one to deploy to (default: `DO_DROPLET_NAME`, otherwise the droplet
 the domain already points to) or offers a new droplet from the template (`<name>-app` or another
@@ -194,12 +195,26 @@ name, `DO_SIZE`, `DO_REGION`, `DO_DROPLET_OS_IMAGE`; needs `DO_KEY_FINGERPRINT`,
 separately). DNS: the A record of `PROJECT_DOMAIN` goes into the most specific zone of the account
 (`ap.grey.one` → record `ap` in `grey.one`); only records of that name are touched, an existing one
 that points elsewhere is repointed only after a confirmation, and a zone outside DigitalOcean is
-reported (create the record at its DNS provider). It writes `DO_DROPLET_NAME`, `DATABASE_NAME`, `DATABASE_HOST`, `DATABASE_PORT` and,
-for a new user, `DATABASE_PASSWORD` into `env.prod`. It is interactive: the user runs it.
+reported (create the record at its DNS provider). It writes `DO_DROPLET_NAME` into `env.prod`, then sets up the database user like `pc dbuser`
+(below) over ssh to the chosen droplet; on a new droplet without Docker this step is skipped with a
+message: run `pc dbuser` after `pc initprod`. It is interactive: the user runs it.
 Confirm with the user before running it: it creates paid resources.
 
 A project on a new dedicated server: `initinfra` (droplet, DNS, database), then `initprod`
 (Docker, balancer), then deploy.
+
+**Database user.** The DigitalOcean API creates users but cannot grant privileges or change
+owners, so `pc dbuser` does it in SQL as the cluster admin, whose credentials it reads from the
+API on every run (they are never stored in `env.prod`). In a postgres container on the server
+(the cluster firewall admits only the droplets) it creates the role `DATABASE_USER` (default
+`<name>`) with a new random password (sent only as a SCRAM verifier), makes it the owner of the
+database and of every object the admin owns there, and revokes the default `CONNECT` of the other
+roles. It is idempotent: an existing own user keeps its password. A project whose `env.prod`
+still has `DATABASE_USER=doadmin` is moved to its own user: its tables change owner, the running
+app keeps working (the admin stays a member of the new role), and the next `pc deployprod`
+restarts it with the new credentials. A user created earlier by other means (the console, the
+API) must be granted to the admin by DigitalOcean support or recreated under another name in
+`DATABASE_USER`.
 
 ### 4.3 Spaces (S3) buckets
 
@@ -226,11 +241,7 @@ files are served through permission checked application endpoints.
 DJANGO_SECRET_KEY=<new random value, not the dev one>
 NODE_ENV=production
 
-DATABASE_NAME=<name>
-DATABASE_USER=<cluster admin user>
-DATABASE_PASSWORD=…
-DATABASE_HOST=…
-DATABASE_PORT=25060
+# DATABASE_NAME, DATABASE_USER, DATABASE_PASSWORD, DATABASE_HOST, DATABASE_PORT: written by pc dbuser
 
 S3_ACCESS_KEY_ID=…
 S3_SECRET_KEY=…

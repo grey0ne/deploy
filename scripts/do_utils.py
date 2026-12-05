@@ -147,24 +147,6 @@ def get_or_create_pg_cluster(name: str, project_id: str):
         return existing_cluster
     return create_pg_cluster(name, project_id)
 
-def get_pg_user(cluster_id: str, username: str):
-    url = f"{DO_API_DOMAIN}/v2/databases/{cluster_id}/users?name={username}"
-    data = do_get_request(url)
-    users = data["users"]
-    if users is not None:
-        for user in users:
-            if user["name"] == username:
-                return user
-
-def get_or_create_pg_user(cluster_id: str, username: str):
-    existing_user = get_pg_user(cluster_id, username)
-    if existing_user is not None:
-        return existing_user
-    url = f"{DO_API_DOMAIN}/v2/databases/{cluster_id}/users"
-    pg_user_data = {"name": username}
-    result = do_post_request(url, pg_user_data)
-    return result["user"]
-
 def get_existing_pg_database(cluster_id: str, db_name: str):
     url = f'{DO_API_DOMAIN}/v2/databases/{cluster_id}/dbs?name={db_name}'
     response = do_get_request(url)

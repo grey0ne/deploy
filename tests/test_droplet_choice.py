@@ -101,9 +101,9 @@ class ChooseDropletTest(unittest.TestCase):
 class InitInfraTest(unittest.TestCase):
     """The DigitalOcean calls of init_do_infra after the choice (all mocked)."""
 
-    def run_init(self, choice: Choice, fingerprint: str = 'aa:bb') -> dict[str, mock.Mock]:
+    def run_init(self, choice: Choice, fingerprint: str = 'aa:bb', db_error: Exception | None = None) -> dict[str, mock.Mock]:
         env = mock.patch.multiple(
-            do_init.project_env, do_token='token', pg_username='admin', do_ssh_fingerprint=fingerprint,
+            do_init.project_env, do_token='token', do_ssh_fingerprint=fingerprint,
         )
         cluster = {'id': 'c1', 'status': 'online', 'connection': {'host': 'db.example.com', 'port': 25060}}
         mocks = {
@@ -111,7 +111,7 @@ class InitInfraTest(unittest.TestCase):
             for name in (
                 'list_droplets', 'choose_droplet', 'save_env_option', 'get_or_create_project',
                 'get_or_create_droplet', 'ensure_a_record', 'get_or_create_pg_cluster',
-                'get_or_create_pg_user', 'get_or_create_pg_database', 'add_pg_firewall_rule', '_resolve',
+                'setup_database_user', 'add_pg_firewall_rule', '_resolve',
             )
         }
         self.addCleanup(mock.patch.stopall)
@@ -121,7 +121,7 @@ class InitInfraTest(unittest.TestCase):
         mocks['get_or_create_project'].return_value = {'id': 'p1'}
         mocks['get_or_create_droplet'].return_value = droplet(choice.name, '3.3.3.3', 3)
         mocks['get_or_create_pg_cluster'].return_value = cluster
-        mocks['get_or_create_pg_user'].return_value = {'name': 'admin'}
+        mocks['setup_database_user'].side_effect = db_error
         with mock.patch('builtins.print'):
             do_init.init_do_infra()
         return mocks
@@ -144,11 +144,14 @@ class InitInfraTest(unittest.TestCase):
                      'ensure_a_record', 'get_or_create_pg_cluster'):
             mocks[name].assert_not_called()
 
-    def test_database_settings_are_written(self) -> None:
+    def test_database_user_is_set_up_from_the_droplet(self) -> None:
         mocks = self.run_init(Choice(DROPLETS[0], 'web'))
-        mocks['save_env_option'].assert_any_call('DATABASE_NAME', 'demo')
-        mocks['save_env_option'].assert_any_call('DATABASE_PORT', '25060')
-        mocks['get_or_create_pg_database'].assert_called_once_with('c1', 'demo')
+        mocks['setup_database_user'].assert_called_once_with(
+            'root@1.1.1.1', mocks['get_or_create_pg_cluster'].return_value)
+
+    def test_database_user_failure_does_not_stop_initinfra(self) -> None:
+        mocks = self.run_init(Choice(None, 'demo-app'), db_error=do_init.DatabaseUserError('no docker'))
+        mocks['add_pg_firewall_rule'].assert_called_once_with('c1', 3)
 
 
 if __name__ == '__main__':
