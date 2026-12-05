@@ -38,6 +38,7 @@ def render_prod_compose(
     nextjs_image: str = '',
     fastapi_image: str = '',
     config: DeployConfig | None = None,
+    go_image: str = '',
 ) -> str:
     config = config or get_deploy_config()
     print_status(
@@ -49,6 +50,7 @@ def render_prod_compose(
         django_image=django_image,
         nextjs_image=nextjs_image,
         fastapi_image=fastapi_image,
+        go_image=go_image,
     )
     return _write_compose('prod.yml', data)
 
@@ -72,6 +74,7 @@ def render_compose(target: ComposeTarget, **kwargs) -> str:
             django_image=kwargs.get('django_image', ''),
             nextjs_image=kwargs.get('nextjs_image', ''),
             fastapi_image=kwargs.get('fastapi_image', ''),
+            go_image=kwargs.get('go_image', ''),
             config=config,
         )
     if target == 'dev_balancer':

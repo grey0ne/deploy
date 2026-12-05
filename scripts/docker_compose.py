@@ -11,6 +11,7 @@ def render_production_compose_file(
     django_image: str = '',
     nextjs_image: str = '',
     fastapi_image: str = '',
+    go_image: str = '',
     django_worker_count: int | None = None,
     fastapi_worker_count: int | None = None,
 ) -> None:
@@ -24,6 +25,7 @@ def render_production_compose_file(
         django_image=django_image,
         nextjs_image=nextjs_image,
         fastapi_image=fastapi_image,
+        go_image=go_image,
         config=config,
     )
     generated = os.path.join(COMPOSE_DIR, 'generated', 'prod.yml')

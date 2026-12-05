@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from scripts.errors import EnvConfigError  # noqa: F401  (re-exported)
 from scripts.paths import (  # noqa: F401  (re-exported for existing imports)
     BASE_ENV_FILE, COMPOSE_DIR, DEPLOY_DIR, DEPLOY_ENV_FILE, DEV_ENV_FILE, DJANGO_DATA_DIR, DJANGO_DIR, ENV_DIR,
-    FASTAPI_BUILD_CONTEXT, NEXTJS_DIR, PROD_ENV_FILE, PROJECT_DIR, VERSION_FILE,
+    FASTAPI_BUILD_CONTEXT, GO_DIR, NEXTJS_DIR, PROD_ENV_FILE, PROJECT_DIR, VERSION_FILE,
 )
 
 @dataclass(kw_only=True)

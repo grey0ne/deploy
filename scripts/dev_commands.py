@@ -66,12 +66,39 @@ def migrate(args: list[str]) -> None:
         run(dev_compose('run', '--rm', 'django', 'python', 'manage.py', 'migrate', *args))
     if config.fastapi.enabled and config.fastapi.migrate_command:
         run(dev_compose('run', '--rm', 'fastapi', 'sh', '-c', config.fastapi.migrate_command))
+    if config.go.enabled and config.go.migrate_command:
+        # The dev image has no built binary: the migrate command runs against the mounted source
+        run(dev_compose('run', '--rm', 'go', 'sh', '-c', dev_go_command(config.go.migrate_command)))
+
+
+# Test command of each backend in its dev container
+TEST_COMMANDS: dict[str, tuple[str, ...]] = {
+    'django': ('pytest',),
+    'fastapi': ('pytest',),
+    'go': ('go', 'test', './...'),
+}
+
+
+def dev_go_command(command: str) -> str:
+    """A production command (``app migrate``) in the dev container: ``app`` is ``go run <main>``."""
+    from scripts.compose.go_image import GO_BINARY
+
+    main = get_deploy_config().go.main
+    words = command.split(maxsplit=1)
+    if words and words[0] in ('app', GO_BINARY):
+        return f'go run {main}' + (f' {words[1]}' if len(words) > 1 else '')
+    return command
 
 
 def test(_args: list[str]) -> None:
     config = get_deploy_config()
     for backend in config.backends:
-        run(dev_compose('run', '--rm', backend, 'pytest'))
+        run(dev_compose('run', '--rm', backend, *TEST_COMMANDS[backend]))
+
+
+def go(args: list[str]) -> None:
+    """``app <args>`` of the Go backend in the dev container (``go run <main> <args>``)."""
+    run(dev_compose('run', '--rm', 'go', 'go', 'run', get_deploy_config().go.main, *args))
 
 
 def shell(args: list[str]) -> None:

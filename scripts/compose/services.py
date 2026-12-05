@@ -6,15 +6,18 @@ from scripts.constants import (
     DJANGO_DATA_DIR,
     DJANGO_DIR,
     FASTAPI_BUILD_CONTEXT,
+    GO_DIR,
     NEXTJS_DIR,
     PROJECT_DIR,
     project_env,
 )
 from scripts.compose.fastapi_image import DEV_DOCKERFILE, FASTAPI_PORT, uvicorn_command
-from scripts.deploy_config import BackendName, DeployConfig
+from scripts.compose.go_image import DEV_DOCKERFILE as GO_DEV_DOCKERFILE, DEV_SOURCE_DIR as GO_SOURCE_DIR, GO_PORT
+from scripts.deploy_config import BackendName, DeployConfig, PortMapping
 
 DJANGO_PORT = 8000
 NEXTJS_PORT = 3000
+BACKEND_PORTS: dict[BackendName, int] = {'django': DJANGO_PORT, 'fastapi': FASTAPI_PORT, 'go': GO_PORT}
 
 GENERATED_DIR = os.path.join(COMPOSE_DIR, 'generated')
 DOCKER_SOCKET = '/var/run/docker.sock'
@@ -36,6 +39,8 @@ PROD_BALANCER_DIR = '/app/balancer'
 PROD_PROXY_SITES_DIR = f'{PROD_BALANCER_DIR}/sites'
 # Let's Encrypt account and certificates
 PROD_PROXY_ACME_DIR = f'{PROD_BALANCER_DIR}/acme'
+# Where go.tls_certs mounts the certificates in the Go container
+GO_CERTS_MOUNT = '/certs'
 
 
 def _env_files_dev() -> list[str]:
@@ -96,10 +101,54 @@ def dev_fastapi_service(config: DeployConfig) -> dict:
     }
 
 
+def _go_tls_environment(dev: bool) -> dict:
+    """Where the Go server finds the certificate of PROJECT_DOMAIN (go.tls_certs).
+
+    Dev: the PEM files of the dev balancer. Production: the autocert cache of the proxy, a file
+    named after the domain with the private key and the certificate chain (renewed by the proxy;
+    the server rereads it).
+    """
+    if dev:
+        name = project_env.project_name
+        return {
+            'TLS_CERT_FILE': f'{GO_CERTS_MOUNT}/{name}.crt',
+            'TLS_KEY_FILE': f'{GO_CERTS_MOUNT}/{name}.key',
+        }
+    return {'TLS_ACME_CACHE_DIR': GO_CERTS_MOUNT, 'TLS_DOMAIN': project_env.project_domain}
+
+
+def _dev_port(mapping: PortMapping) -> str:
+    return f'{mapping.published}:{mapping.target}'
+
+
+def dev_go_service(config: DeployConfig) -> dict:
+    name = project_env.project_name
+    go = config.go
+    service: dict = {
+        'domainname': f'{name}-go',
+        'image': f'{name}-go',
+        'container_name': f'{name}-go',
+        'build': {'context': GO_DIR, 'dockerfile': GO_DEV_DOCKERFILE},
+        'env_file': _env_files_dev(),
+        'volumes': [
+            f'{GO_DIR}:{GO_SOURCE_DIR}',
+            # Module and build caches survive container recreation
+            'go-cache:/root/.cache',
+            'go-mod:/go/pkg/mod',
+        ],
+        'networks': ['app', 'devnet'],
+    }
+    if go.ports:
+        service['ports'] = [_dev_port(mapping) for mapping in go.ports]
+    if go.tls_certs:
+        service['volumes'].append(f'{project_env.ssl_certs_dir}:{GO_CERTS_MOUNT}:ro')
+        service['environment'] = _go_tls_environment(dev=True)
+    return service
+
+
 def backend_internal_url(backend: BackendName) -> str:
     name = project_env.project_name
-    port = FASTAPI_PORT if backend == 'fastapi' else DJANGO_PORT
-    return f'http://{name}-{backend}:{port}'
+    return f'http://{name}-{backend}:{BACKEND_PORTS[backend]}'
 
 
 def _nextjs_backend_environment(config: DeployConfig) -> dict:
@@ -225,6 +274,21 @@ def prod_fastapi_service(config: DeployConfig, fastapi_image: str) -> dict:
     return {f'{name}-fastapi': service}
 
 
+def prod_go_service(config: DeployConfig, go_image: str) -> dict:
+    name = project_env.project_name
+    service: dict = {
+        'image': go_image,
+        'networks': ['prodnet'],
+        'env_file': _env_files_prod(),
+    }
+    if config.go.ports:
+        service['ports'] = [_node_port(mapping.published, mapping.target) for mapping in config.go.ports]
+    if config.go.tls_certs:
+        service['volumes'] = [f'{PROD_PROXY_ACME_DIR}:{GO_CERTS_MOUNT}:ro']
+        service['environment'] = _go_tls_environment(dev=False)
+    return {f'{name}-go': service}
+
+
 def prod_nextjs_service(config: DeployConfig, nextjs_image: str) -> dict:
     name = project_env.project_name
     service: dict = {
@@ -275,7 +339,7 @@ def prod_redis_service() -> dict:
 def _build_dev_optional_services(config: DeployConfig, services: dict) -> None:
     if config.dev_includes_optional('postgres'):
         services['postgres'] = dev_postgres_service()
-        for backend in ('django', 'fastapi'):
+        for backend in ('django', 'fastapi', 'go'):
             if backend in services:
                 services[backend]['depends_on'] = ['postgres']
 
@@ -300,6 +364,8 @@ def build_dev_compose(config: DeployConfig) -> dict:
         services['django'] = dev_django_service(config)
     if config.fastapi.enabled:
         services['fastapi'] = dev_fastapi_service(config)
+    if config.go.enabled:
+        services['go'] = dev_go_service(config)
     if config.nextjs.enabled:
         services['nextjs'] = dev_nextjs_service(config)
 
@@ -321,6 +387,9 @@ def build_dev_compose(config: DeployConfig) -> dict:
             'driver': 'local',
             'name': f'{name}-redis-data',
         }
+    if config.go.enabled:
+        volumes['go-cache'] = {'driver': 'local', 'name': f'{name}-go-cache'}
+        volumes['go-mod'] = {'driver': 'local', 'name': f'{name}-go-mod'}
 
     return {
         'name': name,
@@ -338,12 +407,15 @@ def build_prod_compose(
     django_image: str = '',
     nextjs_image: str = '',
     fastapi_image: str = '',
+    go_image: str = '',
 ) -> dict:
     services: dict = {}
     if config.django.enabled:
         services.update(prod_django_service(django_image, config.django_worker_count))
     if config.fastapi.enabled:
         services.update(prod_fastapi_service(config, fastapi_image))
+    if config.go.enabled:
+        services.update(prod_go_service(config, go_image))
     if config.nextjs.enabled:
         services.update(prod_nextjs_service(config, nextjs_image))
 
@@ -386,9 +458,14 @@ def build_dev_balancer_compose() -> dict:
     }
 
 
+def _node_port(published: int, target: int) -> dict:
+    # Host mode instead of the swarm routing mesh: the server sees the real client addresses
+    # (the proxy for logs, a mail server for SPF and abuse checks).
+    return {'target': target, 'published': published, 'protocol': 'tcp', 'mode': 'host'}
+
+
 def _host_port(port: int) -> dict:
-    # Host mode instead of the swarm routing mesh: the proxy sees the real client addresses.
-    return {'target': port, 'published': port, 'protocol': 'tcp', 'mode': 'host'}
+    return _node_port(port, port)
 
 
 def prod_proxy_image() -> str:

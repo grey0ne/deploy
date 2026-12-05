@@ -35,6 +35,7 @@ git submodule sync deploy
   environment/       env.base + version (committed), env.dev, env.prod (secrets, not committed)
   django_backend/    Django project: pyproject.toml, install-dependencies.sh       (if "django")
   fastapi_backend/   FastAPI app with a pyproject.toml (default fastapi.packages)  (if "fastapi")
+  go_backend/        Go module (go.mod), main package ./cmd/server by default      (if "go")
   nextjs_frontend/   Next.js app                                                   (if "nextjs")
   backend_data/      Django runtime data in dev (name kept for existing deployments)
 ```
@@ -107,6 +108,21 @@ FastAPI only (all traffic goes to FastAPI), with a shared package installed firs
 }
 ```
 
+Go + Next.js, with TCP ports served by the Go binary itself (here a mail server):
+
+```json
+{
+  "go": {
+    "paths": ["api", "health"],
+    "ports": [25, 993],
+    "tls_certs": true,
+    "migrate_command": "app migrate"
+  },
+  "nextjs": {},
+  "dev": { "postgres": { "enabled": true } }
+}
+```
+
 Django + FastAPI + Next.js:
 
 ```json
@@ -146,22 +162,39 @@ The FastAPI Dockerfiles are generated from these settings into
 `deploy/compose/generated/Dockerfile.fastapi{dev,prod}`, with a matching `.dockerignore` that
 sends only `packages` to the build.
 
+`go`:
+
+| Field | Meaning |
+|---|---|
+| `paths` | First path segments the proxy routes to the Go HTTP server, which listens on port 8080; default `api`, `health`. |
+| `main` | Main package built into the binary, relative to `go_backend/`; default `./cmd/server`. |
+| `ports` | Raw TCP ports served by the binary itself instead of HTTP through the proxy (SMTP, IMAP, …): `25` or `"2525:25"` (`published:target`). Dev publishes them on the host, production on the node in host mode (the server sees the real client addresses). `80` and `443` belong to the balancer. |
+| `migrate_command` | Run by `dc migrate` and on `deployprod`. `app` is the binary: in production `/usr/local/bin/app`, in dev `go run <main>` on the mounted source, e.g. `"app migrate"`. |
+| `tls_certs` | Mount the certificate of `PROJECT_DOMAIN` read-only at `/certs` for TLS on the `ports`. Dev: the dev balancer certificate (`TLS_CERT_FILE`, `TLS_KEY_FILE`). Production: the Let's Encrypt cache of the proxy (`TLS_ACME_CACHE_DIR`, `TLS_DOMAIN`): the file named after the domain holds the private key and the certificate chain, renewed by the proxy; the binary should reread it (e.g. on every handshake or periodically). |
+
+The Go Dockerfiles are generated into `deploy/compose/generated/Dockerfile.go{dev,prod}` (build
+context `go_backend/`). Dev: the source is mounted at `/app/src` and rebuilt by `air` on every
+change, the module and build caches live in the `<name>-go-mod` / `<name>-go-cache` volumes.
+Production: a static binary (`CGO_ENABLED=0`) on Alpine with CA certificates and time zones.
+`dc test` runs `go test ./...`, `dc go <args>` runs the binary in dev and `dc goprod <args>` in the
+production image.
+
 `nextjs`:
 
 | Field | Meaning |
 |---|---|
-| `backend` | Backend for server-side requests (`BACKEND_INTERNAL_URL`) and `dc generatetypes`; required when both backends are enabled, otherwise the only backend. |
+| `backend` | Backend for server-side requests (`BACKEND_INTERNAL_URL`) and `dc generatetypes`; required when several backends are enabled, otherwise the only backend. |
 
 Top level:
 
 | Field | Meaning |
 |---|---|
-| `default_backend` | Serves extra domains and, without `nextjs`, all paths not routed to the other backend. Required when both backends are enabled. |
+| `default_backend` | Serves extra domains and, without `nextjs`, all paths not routed to the other backends. Required when several backends are enabled. |
 | `max_body_size` | The largest request body of the application sites in the proxy (dev and prod), e.g. `"100m"`; default `"50000k"`. A larger request is answered 413 before it reaches the backend. |
 | `services` | Optional production (and dev) services: `celery` (requires `django`), `centrifugo`; `redis` is added when either is enabled. |
 | `dev` | Local-only services: `postgres`, `minio`. Both default to enabled when `django` is enabled, disabled otherwise. |
 
-Invalid values, overlapping `django.paths` / `fastapi.paths`, a missing `nextjs.backend` /
+Invalid values, overlapping `paths` of two backends, a missing `nextjs.backend` /
 `default_backend` or celery without Django stop every `dc` command with a readable message.
 
 ### Routing
@@ -173,8 +206,8 @@ Invalid values, overlapping `django.paths` / `fastapi.paths`, a missing `nextjs.
 
 ### Frontend ↔ backend
 
-The Next.js service gets `BACKEND_INTERNAL_URL` (`http://${PROJECT_NAME}-django:8000` or
-`http://${PROJECT_NAME}-fastapi:8080`, per `nextjs.backend`) for server-side API requests. The
+The Next.js service gets `BACKEND_INTERNAL_URL` (`http://${PROJECT_NAME}-django:8000`,
+`http://${PROJECT_NAME}-fastapi:8080` or `http://${PROJECT_NAME}-go:8080`, per `nextjs.backend`) for server-side API requests. The
 frontend (and `next_utils`) does not know which backend framework is used; compatibility is
 defined by the HTTP API only (`/api/openapi.json`, auth cookies and endpoints).
 

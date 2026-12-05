@@ -64,6 +64,13 @@ def fastapiprod(args: list[str]) -> None:
     _run_in_image('fastapi', args)
 
 
+def goprod(args: list[str]) -> None:
+    """The binary of the production Go image with arguments: dc goprod migrate"""
+    from scripts.compose.go_image import GO_BINARY
+
+    _run_in_image('go', [GO_BINARY, *args])
+
+
 def logsprod(args: list[str]) -> None:
     if len(args) != 1:
         raise SystemExit('usage: dc logsprod <service>')

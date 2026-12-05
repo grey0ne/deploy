@@ -87,6 +87,12 @@ def run_backend_migrations(config: DeployConfig) -> None:
         if config.fastapi.migrate_command:
             print_status("Perform fastapi migrations")
             _run_in_prod_image("fastapi", f"sh -c {shlex.quote(config.fastapi.migrate_command)}")
+    if config.go.enabled:
+        print_status("Update go image")
+        run_remote_commands([f"docker pull {get_docker_image_prefix()}-go"])
+        if config.go.migrate_command:
+            print_status("Perform go migrations")
+            _run_in_prod_image("go", f"sh -c {shlex.quote(config.go.migrate_command)}")
 
 
 def deploy_production():
@@ -109,6 +115,7 @@ def deploy_production():
     render_production_compose_file(
         django_image=images.get('django', ''),
         fastapi_image=images.get('fastapi', ''),
+        go_image=images.get('go', ''),
         nextjs_image=images.get('nextjs', ''),
     )
     print_status(f"Deploying to {project_env.project_domain}")

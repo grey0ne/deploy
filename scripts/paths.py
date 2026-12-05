@@ -8,6 +8,8 @@ ENV_DIR = os.path.join(PROJECT_DIR, 'environment')
 # root with fastapi.packages as the only paths sent to the build.
 DJANGO_DIR = os.path.join(PROJECT_DIR, 'django_backend')
 FASTAPI_BUILD_CONTEXT = PROJECT_DIR
+# Go backend: a Go module (go.mod) built into a single binary.
+GO_DIR = os.path.join(PROJECT_DIR, 'go_backend')
 NEXTJS_DIR = os.path.join(PROJECT_DIR, 'nextjs_frontend')
 # Django runtime data (media etc.) on the host; kept as backend_data for existing deployments.
 DJANGO_DATA_DIR = os.path.join(PROJECT_DIR, 'backend_data')

@@ -1,8 +1,8 @@
-"""deploy.json: independent components (django, fastapi, nextjs) and optional services.
+"""deploy.json: independent components (django, fastapi, go, nextjs) and optional services.
 
 Components are enabled by their section being present (unless ``"enabled": false``). Code
 lives in fixed directories next to deploy/: django_backend/, fastapi_backend/ (default for
-``fastapi.packages``), nextjs_frontend/.
+``fastapi.packages``), go_backend/, nextjs_frontend/.
 """
 import json
 import os
@@ -16,8 +16,8 @@ from scripts.printing import print_error
 
 DEPLOY_CONFIG_FILE = os.path.join(PROJECT_DIR, 'deploy.json')
 
-BackendName = Literal['django', 'fastapi']
-BACKENDS: tuple[BackendName, ...] = ('django', 'fastapi')
+BackendName = Literal['django', 'fastapi', 'go']
+BACKENDS: tuple[BackendName, ...] = ('django', 'fastapi', 'go')
 
 DEFAULT_SERVICES = {
     'celery': False,
@@ -27,6 +27,8 @@ DEFAULT_SERVICES = {
 DEFAULT_DJANGO_PATHS = ('admin', 'api', 'idp', 'login', 'complete', 'static', 's')
 DEFAULT_FASTAPI_PATHS = ('api', 'ws', 'health', 'docs', 'openapi.json')
 DEFAULT_FASTAPI_PACKAGES = ('fastapi_backend',)
+DEFAULT_GO_PATHS = ('api', 'health')
+DEFAULT_GO_MAIN = './cmd/server'
 # Python of the Django images (python:<version>-slim); a project may pin another one in deploy.json
 DEFAULT_DJANGO_PYTHON = '3.15.2'
 # max_body_size of the application sites in the proxy: the largest request body (file uploads)
@@ -40,6 +42,9 @@ _PATH_SEGMENT_RE = re.compile(r'^[A-Za-z0-9_.-]+$')
 _PYTHON_VERSION_RE = re.compile(r'^3\.[0-9]+\.[0-9]+$')
 _APT_PACKAGE_RE = re.compile(r'^[a-z0-9][a-z0-9+.-]*$')
 _SIZE_RE = re.compile(r'^[1-9][0-9]*[kKmMgG]?$')
+_GO_MAIN_RE = re.compile(r'^\./[A-Za-z0-9_./-]*$')
+# Ports the application servers of the host project may not publish: the balancer owns them.
+RESERVED_PORTS = (80, 443)
 
 
 class DeployConfigError(Exception):
@@ -87,6 +92,29 @@ class FastapiConfig:
 
 
 @dataclass(frozen=True)
+class PortMapping:
+    """A TCP port of a container published on the host (dev) or on the node (production)."""
+    published: int
+    target: int
+
+
+@dataclass(frozen=True)
+class GoConfig:
+    enabled: bool = False
+    # First path segments the proxy routes to the Go HTTP server.
+    paths: tuple[str, ...] = DEFAULT_GO_PATHS
+    # Main package built into the binary, relative to go_backend/.
+    main: str = DEFAULT_GO_MAIN
+    # Raw TCP ports served by the binary itself (not HTTP through the proxy), e.g. SMTP or IMAP.
+    ports: tuple[PortMapping, ...] = ()
+    # Shell command run in the Go container by `dc migrate` and on production deploy.
+    migrate_command: str = ''
+    # Give the container the TLS certificate of PROJECT_DOMAIN: in dev the certificate files of
+    # the dev balancer, in production the Let's Encrypt cache of the proxy (read-only).
+    tls_certs: bool = False
+
+
+@dataclass(frozen=True)
 class NextjsConfig:
     enabled: bool = False
     # Backend for server-side requests from Next.js (BACKEND_INTERNAL_URL).
@@ -97,6 +125,7 @@ class NextjsConfig:
 class DeployConfig:
     django: DjangoConfig = field(default_factory=DjangoConfig)
     fastapi: FastapiConfig = field(default_factory=FastapiConfig)
+    go: GoConfig = field(default_factory=GoConfig)
     nextjs: NextjsConfig = field(default_factory=NextjsConfig)
     # Receives all traffic not matched by backend paths when Next.js is disabled
     # (and all traffic of extra domains).
@@ -112,7 +141,13 @@ class DeployConfig:
         return tuple(b for b in BACKENDS if self.backend_enabled(b))
 
     def backend_enabled(self, backend: BackendName) -> bool:
-        return self.django.enabled if backend == 'django' else self.fastapi.enabled
+        return self.backend_config(backend).enabled
+
+    def backend_config(self, backend: BackendName) -> DjangoConfig | FastapiConfig | GoConfig:
+        return {'django': self.django, 'fastapi': self.fastapi, 'go': self.go}[backend]
+
+    def backend_paths(self, backend: BackendName) -> tuple[str, ...]:
+        return self.backend_config(backend).paths
 
     @property
     def django_worker_count(self) -> int:
@@ -272,6 +307,59 @@ def _parse_fastapi(data: dict) -> FastapiConfig:
     )
 
 
+def _parse_port(value, prefix: str) -> PortMapping:
+    """``25`` or ``"2525:25"`` (published:target)."""
+    if isinstance(value, bool):
+        raise DeployConfigError(f'deploy.json field "{prefix}" has an invalid port: {value!r}')
+    if isinstance(value, int):
+        published = target = value
+    elif isinstance(value, str) and re.fullmatch(r'[0-9]+(:[0-9]+)?', value):
+        published_str, _, target_str = value.partition(':')
+        published, target = int(published_str), int(target_str or published_str)
+    else:
+        raise DeployConfigError(
+            f'deploy.json field "{prefix}" entries must be a port like 25 or "2525:25", got: {value!r}'
+        )
+    for port in (published, target):
+        if not 1 <= port <= 65535:
+            raise DeployConfigError(f'deploy.json field "{prefix}" has a port out of range: {value!r}')
+    if published in RESERVED_PORTS:
+        raise DeployConfigError(
+            f'deploy.json field "{prefix}" publishes port {published}, which belongs to the balancer: '
+            'route HTTP through "paths" instead'
+        )
+    return PortMapping(published=published, target=target)
+
+
+def _parse_go(data: dict) -> GoConfig:
+    section = _section(data, 'go')
+    if section is None:
+        return GoConfig()
+    main = section.get('main', DEFAULT_GO_MAIN)
+    if not isinstance(main, str) or not _GO_MAIN_RE.match(main) or '..' in main.split('/'):
+        raise DeployConfigError(
+            f'deploy.json field "go.main" must be a package path inside go_backend/ like "./cmd/server", got: {main!r}'
+        )
+    raw_ports = section.get('ports', [])
+    if not isinstance(raw_ports, list):
+        raise DeployConfigError('deploy.json field "go.ports" must be a list')
+    ports = tuple(_parse_port(value, 'go.ports') for value in raw_ports)
+    published = [p.published for p in ports]
+    if len(set(published)) != len(published):
+        raise DeployConfigError('deploy.json field "go.ports" publishes the same port twice')
+    migrate_command = section.get('migrate_command', '')
+    if not isinstance(migrate_command, str):
+        raise DeployConfigError('deploy.json field "go.migrate_command" must be a string')
+    return GoConfig(
+        enabled=True,
+        paths=_str_list(section, 'go', 'paths', _PATH_SEGMENT_RE, DEFAULT_GO_PATHS),
+        main=main,
+        ports=ports,
+        migrate_command=migrate_command.strip(),
+        tls_certs=_parse_bool(section.get('tls_certs'), False),
+    )
+
+
 def _parse_backend_name(value, field_name: str, backends: tuple[BackendName, ...]) -> BackendName | None:
     if value is None:
         return None
@@ -296,25 +384,28 @@ def _validate_components(config: DeployConfig) -> None:
     backends = config.backends
     if not backends and not config.nextjs.enabled:
         raise DeployConfigError(
-            'deploy.json enables no components: add a "django", "fastapi" and/or "nextjs" section. '
+            'deploy.json enables no components: add a "django", "fastapi", "go" and/or "nextjs" section. '
             + MIGRATION_HINT
         )
     if config.nextjs.enabled and not backends:
-        raise DeployConfigError('deploy.json "nextjs" needs a backend: enable "django" or "fastapi"')
-    if len(backends) == 2:
-        overlap = sorted(set(config.django.paths) & set(config.fastapi.paths))
-        if overlap:
-            raise DeployConfigError(
-                'deploy.json "django.paths" and "fastapi.paths" overlap '
-                f'({", ".join(overlap)}): set the paths so each prefix goes to one backend'
-            )
+        raise DeployConfigError('deploy.json "nextjs" needs a backend: enable "django", "fastapi" or "go"')
+    if len(backends) > 1:
+        for i, first in enumerate(backends):
+            for second in backends[i + 1:]:
+                overlap = sorted(set(config.backend_paths(first)) & set(config.backend_paths(second)))
+                if overlap:
+                    raise DeployConfigError(
+                        f'deploy.json "{first}.paths" and "{second}.paths" overlap '
+                        f'({", ".join(overlap)}): set the paths so each prefix goes to one backend'
+                    )
+        enabled = ', '.join(backends)
         if config.nextjs.enabled and config.nextjs.backend is None:
             raise DeployConfigError(
-                'deploy.json "nextjs.backend" is required when both django and fastapi are enabled'
+                f'deploy.json "nextjs.backend" is required when several backends are enabled ({enabled})'
             )
         if config.default_backend is None:
             raise DeployConfigError(
-                'deploy.json "default_backend" is required when both django and fastapi are enabled '
+                f'deploy.json "default_backend" is required when several backends are enabled ({enabled}) '
                 '(it serves extra domains and, without nextjs, unmatched paths)'
             )
     if (config.celery_enabled) and not config.django.enabled:
@@ -374,7 +465,8 @@ def load_deploy_config() -> DeployConfig:
 
     django = _parse_django(data)
     fastapi = _parse_fastapi(data)
-    backends = tuple(b for b, c in (('django', django), ('fastapi', fastapi)) if c.enabled)
+    go = _parse_go(data)
+    backends = tuple(b for b, c in (('django', django), ('fastapi', fastapi), ('go', go)) if c.enabled)
 
     nextjs = NextjsConfig()
     nextjs_section = _section(data, 'nextjs')
@@ -392,6 +484,7 @@ def load_deploy_config() -> DeployConfig:
     config = DeployConfig(
         django=django,
         fastapi=fastapi,
+        go=go,
         nextjs=nextjs,
         default_backend=default_backend,
         celery_enabled=_service_enabled(data, 'celery', DEFAULT_SERVICES['celery']),

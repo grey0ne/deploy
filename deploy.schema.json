@@ -88,6 +88,53 @@
         "app"
       ]
     },
+    "go": {
+      "type": "object",
+      "description": "Go backend in go_backend/, a Go module built into one binary (enabled when present)",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.-]+$"
+          },
+          "description": "First path segments routed to the Go HTTP server on port 8080 (default: api, health)"
+        },
+        "main": {
+          "type": "string",
+          "pattern": "^\\./[A-Za-z0-9_./-]*$",
+          "description": "Main package built into the binary, relative to go_backend/ (default: ./cmd/server)"
+        },
+        "ports": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 65535
+              },
+              {
+                "type": "string",
+                "pattern": "^[0-9]+(:[0-9]+)?$"
+              }
+            ]
+          },
+          "description": "Raw TCP ports served by the binary itself, published on the host (dev) and the node (production, host mode): 25 or \"2525:25\" (published:target); 80 and 443 belong to the balancer"
+        },
+        "migrate_command": {
+          "type": "string",
+          "description": "Command run by `dc migrate` and on production deploy; `app` is the binary (go run <main> in dev), e.g. \"app migrate\""
+        },
+        "tls_certs": {
+          "type": "boolean",
+          "description": "Mount the certificate of PROJECT_DOMAIN at /certs: the dev balancer files (TLS_CERT_FILE, TLS_KEY_FILE) or the Let's Encrypt cache of the production proxy (TLS_ACME_CACHE_DIR, TLS_DOMAIN)"
+        }
+      }
+    },
     "nextjs": {
       "type": "object",
       "description": "Next.js frontend in nextjs_frontend/ (enabled when present); serves all paths not routed to a backend",
@@ -98,18 +145,20 @@
         "backend": {
           "enum": [
             "django",
-            "fastapi"
+            "fastapi",
+            "go"
           ],
-          "description": "Backend for server-side requests (BACKEND_INTERNAL_URL); required when both backends are enabled"
+          "description": "Backend for server-side requests (BACKEND_INTERNAL_URL); required when several backends are enabled"
         }
       }
     },
     "default_backend": {
       "enum": [
         "django",
-        "fastapi"
+        "fastapi",
+        "go"
       ],
-      "description": "Serves extra domains and, without nextjs, unmatched paths; required when both backends are enabled"
+      "description": "Serves extra domains and, without nextjs, unmatched paths; required when several backends are enabled"
     },
     "max_body_size": {
       "type": "string",

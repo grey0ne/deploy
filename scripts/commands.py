@@ -1,9 +1,11 @@
 from scripts.constants import (
     project_env, get_docker_image_prefix, check_registry_config, EnvConfigError, DEPLOY_DIR, DJANGO_DIR, FASTAPI_BUILD_CONTEXT,
+    GO_DIR,
     BASE_ENV_FILE, DEV_ENV_FILE, COMPOSE_DIR, PROD_ENV_FILE, NEXTJS_DIR,
 )
 from scripts.paths import BACKUP_DIR, DEPLOY_ENV_FILE
 from scripts.compose.fastapi_image import PROD_DOCKERFILE as FASTAPI_PROD_DOCKERFILE, write_fastapi_dockerfiles
+from scripts.compose.go_image import PROD_DOCKERFILE as GO_PROD_DOCKERFILE, write_go_dockerfiles
 from scripts.compose.renderer import render_prod_balancer_compose
 from scripts.compose.services import (
     GENERATED_DIR, PROD_BALANCER_DIR, PROD_PROXY_ACME_DIR, PROD_PROXY_SITES_DIR, PROXY_DIR, prod_proxy_image,
@@ -233,6 +235,9 @@ def build_images():
     if config.fastapi.enabled:
         write_fastapi_dockerfiles(config)
         build_image("fastapi", FASTAPI_PROD_DOCKERFILE, FASTAPI_BUILD_CONTEXT)
+    if config.go.enabled:
+        write_go_dockerfiles(config)
+        build_image("go", GO_PROD_DOCKERFILE, GO_DIR)
     if config.nextjs.enabled:
         # Nextjs build requires env file to hardcode NEXT_PUBLIC_* variables
         create_next_public_env_file()

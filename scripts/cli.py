@@ -20,7 +20,7 @@ from scripts.env_files import EnvFileError, EnvKind, load_environment
 from scripts.errors import EnvConfigError
 from scripts.printing import print_error
 
-Component = Literal['django', 'fastapi', 'nextjs']
+Component = Literal['django', 'fastapi', 'go', 'nextjs']
 Group = Literal['Development', 'Data', 'Production']
 
 
@@ -68,8 +68,9 @@ COMMANDS: tuple[Command, ...] = (
             f'{DEV}:up', compose=True),
     command('rebuild', 'Rebuild images; Next.js: delete package-lock.json and node_modules, npm install',
             f'{DEV}:rebuild', compose=True),
-    command('migrate', 'Django migrate and/or fastapi.migrate_command', f'{DEV}:migrate', compose=True),
-    command('test', 'pytest in each backend container', f'{DEV}:test', compose=True),
+    command('migrate', 'Django migrate, fastapi.migrate_command and/or go.migrate_command', f'{DEV}:migrate',
+            compose=True),
+    command('test', 'Tests in each backend container (pytest, go test ./...)', f'{DEV}:test', compose=True),
     command('generatetypes', 'OpenAPI types into nextjs_frontend/api/apiTypes.ts', f'{DEV}:generatetypes',
             compose=True, requires='nextjs'),
     command('sh', 'bash in a running container: dc sh <service>', f'{DEV}:shell', compose=True),
@@ -83,6 +84,8 @@ COMMANDS: tuple[Command, ...] = (
             requires='django'),
     command('format', 'isort + black in the Django container', f'{DEV}:format_code', compose=True,
             requires='django'),
+    command('go', 'The Go binary in the dev container (go run <main>): dc go <args>', f'{DEV}:go',
+            compose=True, requires='go'),
     command('devsuperuser', 'Django superuser with password devpass: dc devsuperuser <name>',
             f'{DEV}:devsuperuser', compose=True, requires='django'),
     command('generate_compose', 'Generate the dev compose files from deploy.json',
@@ -123,6 +126,8 @@ COMMANDS: tuple[Command, ...] = (
             group='Production', env='prod', requires='django'),
     command('fastapiprod', 'A command in the production FastAPI image: dc fastapiprod <command>',
             f'{PROD}:fastapiprod', group='Production', env='prod', requires='fastapi'),
+    command('goprod', 'The binary of the production Go image: dc goprod <args>', f'{PROD}:goprod',
+            group='Production', env='prod', requires='go'),
     command('logsprod', 'Logs of a production service: dc logsprod <service>', f'{PROD}:logsprod',
             group='Production', env='prod'),
 )
