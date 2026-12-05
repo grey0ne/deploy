@@ -35,7 +35,7 @@ def air_command(go: GoConfig) -> list[str]:
         '--build.cmd', f'go build -o /tmp/app {go.main}',
         '--build.bin', '/tmp/app',
         '--build.exclude_dir', 'tmp,vendor,testdata',
-        '--build.include_ext', 'go,sql,tmpl,html',
+        '--build.include_ext', 'go,sql,tmpl,html,css,js',
         '--tmp_dir', '/tmp/air',
     ]
 
