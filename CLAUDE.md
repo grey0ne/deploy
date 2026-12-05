@@ -14,6 +14,8 @@ Shared deploy/dev tooling (`github.com/grey0ne/deploy`, formerly `django-deploy`
   environment/      env.base (committed), env.dev, env.prod (secrets), version
 ```
 
+Deploy credentials shared by all projects (`REGISTRY_USERNAME`/`REGISTRY_PASSWORD`, `SENTRY_RELEASE_TOKEN`, `DO_TOKEN`, `env_files.DEPLOY_KEYS`) live in `~/environment/env.deploy` (`paths.DEPLOY_ENV_FILE`, overridable by `DEPLOY_ENV_FILE`), loaded by production commands only and never copied to the server. `env.prod` is the runtime environment of the production containers: never tell users to put deploy credentials there.
+
 Never branch on "the stack": every step checks each component on its own (`config.django.enabled`, `config.fastapi.enabled`, `config.nextjs.enabled`, `config.components`, `config.backends`). Paths come from `scripts/constants.py` (`DJANGO_DIR`, `NEXTJS_DIR`, `FASTAPI_BUILD_CONTEXT`).
 
 Scripts resolve paths relative to this layout and must be run from the project root.
@@ -22,13 +24,13 @@ Creating a new project (skeleton, dev, production infrastructure, Sentry, first 
 
 ## Contents
 
-- `dc` — main CLI: a `python3.15` script (macOS system `python3` is too old) that calls `scripts/cli.py`. Every command is one `Command` in `cli.COMMANDS` with its handler (`module:function`), the environment it loads (`dev`: env.base + env.dev, `prod`: env.base + env.prod, each + optional `.env`; `None`), whether it uses the dev compose files (regenerated first — production commands never do) and a required component. Unknown args fall through to `docker compose` with the generated dev compose file. Add a command there, never in shell scripts.
+- `dc` — main CLI: a `python3.15` script (macOS system `python3` is too old) that calls `scripts/cli.py`. Every command is one `Command` in `cli.COMMANDS` with its handler (`module:function`), the environment it loads (`dev`: env.base + env.dev, `prod`: optional `~/environment/env.deploy` + env.base + env.prod, each + optional `.env`; `None`), whether it uses the dev compose files (regenerated first — production commands never do) and a required component. Unknown args fall through to `docker compose` with the generated dev compose file. Add a command there, never in shell scripts.
 - `pc` — wrapper meant to be copied to `/usr/local/bin/pc` (runs `./deploy/dc`).
 - `docker/` — `Dockerfile.django{dev,prod}`, `Dockerfile.nextjs{dev,prod}`, `Dockerfile.devcontainer`. FastAPI Dockerfiles are generated from `deploy.json` by `scripts/compose/fastapi_image.py` into `compose/generated/`.
 - `compose/generated/` — dev and balancer compose files, generated from `deploy.json` (gitignored, never edit). `COMPOSE_PROFILES` is deprecated in favour of `deploy.json` `services.*.enabled`.
 - `scripts/` — Python deploy tooling (stdlib only, run with host `python3.15`):
   - `cli.py` — command registry, dispatch and error reporting (no traceback for config/env errors, exit code of a failed subprocess)
-  - `env_files.py` — parses and loads the env files once per run (quotes, `export`, `$VAR`; `~` is expanded in `constants.py`)
+  - `env_files.py` — parses and loads the env files once per run (quotes, `export`, `$VAR`; `~` is expanded in `constants.py`); warns about `DEPLOY_KEYS` left in env.prod
   - `paths.py` — project layout paths (importable before the environment is loaded); `errors.py` — `EnvConfigError`
   - `constants.py` — `Environment` dataclass built from env vars on import (`project_env`), so modules needing it are imported by `cli` after the env files are loaded
   - `dev_commands.py` — dev commands over `docker compose` (project and balancer), tmux, dev database dump/restore

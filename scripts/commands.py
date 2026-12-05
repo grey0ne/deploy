@@ -2,7 +2,7 @@ from scripts.constants import (
     project_env, get_docker_image_prefix, check_registry_config, EnvConfigError, DEPLOY_DIR, DJANGO_DIR, FASTAPI_BUILD_CONTEXT,
     BASE_ENV_FILE, DEV_ENV_FILE, COMPOSE_DIR, PROD_ENV_FILE, NEXTJS_DIR,
 )
-from scripts.paths import BACKUP_DIR
+from scripts.paths import BACKUP_DIR, DEPLOY_ENV_FILE
 from scripts.compose.fastapi_image import PROD_DOCKERFILE as FASTAPI_PROD_DOCKERFILE, write_fastapi_dockerfiles
 from scripts.compose.renderer import render_prod_balancer_compose
 from scripts.compose.services import (
@@ -220,7 +220,7 @@ def nextjs_sentry_build_args() -> list[str]:
         # Read by docker from the environment of this process: the token never appears on the command line
         args += ['--secret', 'id=sentry_release_token,env=SENTRY_RELEASE_TOKEN']
     else:
-        print_warning('SENTRY_RELEASE_TOKEN is not set. Frontend source maps will not be uploaded to Sentry.')
+        print_warning(f'SENTRY_RELEASE_TOKEN is not set in {DEPLOY_ENV_FILE}. Frontend source maps will not be uploaded to Sentry.')
     return args
 
 def build_images():

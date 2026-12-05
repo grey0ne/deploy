@@ -20,3 +20,7 @@ PROD_ENV_FILE = os.path.join(ENV_DIR, 'env.prod')
 DEV_ENV_FILE = os.path.join(ENV_DIR, 'env.dev')
 # Optional local overrides, applied last in both environments.
 LOCAL_ENV_FILE = os.path.join(PROJECT_DIR, '.env')
+# Credentials of the deploy machine, shared by every project (registry, Sentry release token,
+# DigitalOcean token). Loaded by production commands only, before the project files, and never
+# copied to the server. DEPLOY_ENV_FILE in the shell points to another file.
+DEPLOY_ENV_FILE = os.path.expanduser(os.environ.get('DEPLOY_ENV_FILE') or '~/environment/env.deploy')

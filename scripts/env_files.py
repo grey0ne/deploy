@@ -1,7 +1,11 @@
 """Environment files of the project, loaded once per `dc` run.
 
 dev:  environment/env.base, environment/env.dev, .env (optional)
-prod: environment/env.base, environment/env.prod, .env (optional)
+prod: ~/environment/env.deploy (optional), environment/env.base, environment/env.prod, .env (optional)
+
+env.deploy holds the credentials of the deploy machine shared by every project (DEPLOY_KEYS:
+registry, Sentry release token, DigitalOcean token). It is outside the project and never copied to
+the server, while env.prod is the runtime environment of the production containers.
 
 Later files override earlier ones; variables already set in the shell are overridden too (as
 `source` did). The syntax is the shell subset the files use: comments, blank lines, optional
@@ -13,9 +17,13 @@ import re
 from collections.abc import Mapping
 from typing import Literal
 
-from scripts.paths import BASE_ENV_FILE, DEV_ENV_FILE, LOCAL_ENV_FILE, PROD_ENV_FILE
+from scripts.paths import BASE_ENV_FILE, DEPLOY_ENV_FILE, DEV_ENV_FILE, LOCAL_ENV_FILE, PROD_ENV_FILE
+from scripts.printing import print_warning
 
 EnvKind = Literal['dev', 'prod']
+
+# Deploy credentials: read from DEPLOY_ENV_FILE; in env.prod they would reach the containers.
+DEPLOY_KEYS: tuple[str, ...] = ('REGISTRY_USERNAME', 'REGISTRY_PASSWORD', 'SENTRY_RELEASE_TOKEN', 'DO_TOKEN')
 
 _KEY = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*$')
 _REFERENCE = re.compile(r'\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))')
@@ -76,19 +84,35 @@ def parse_env_file(path: str, defined: Mapping[str, str] | None = None) -> dict[
 
 
 def env_files(kind: EnvKind) -> list[str]:
-    files = [BASE_ENV_FILE, DEV_ENV_FILE if kind == 'dev' else PROD_ENV_FILE]
-    if os.path.isfile(LOCAL_ENV_FILE):
-        files.append(LOCAL_ENV_FILE)
-    return files
+    """Required files of the ``kind`` environment (optional ones are added by ``read_environment``)."""
+    return [BASE_ENV_FILE, DEV_ENV_FILE if kind == 'dev' else PROD_ENV_FILE]
+
+
+def _warn_deploy_keys(path: str, values: Mapping[str, str]) -> None:
+    misplaced = [key for key in DEPLOY_KEYS if values.get(key)]
+    if misplaced:
+        print_warning(
+            f'{", ".join(misplaced)} in {path}: env.prod is copied to the server and passed to the containers. '
+            f'Move deploy credentials to {DEPLOY_ENV_FILE}.'
+        )
 
 
 def read_environment(kind: EnvKind, base: Mapping[str, str]) -> dict[str, str]:
     """Variables of the ``kind`` environment layered over ``base`` (the process environment)."""
-    values: dict[str, str] = {}
-    for path in env_files(kind):
+    paths = env_files(kind)
+    for path in paths:
         if not os.path.isfile(path):
             raise EnvFileError(f'{path} is required for {kind} commands but was not found')
-        values.update(parse_env_file(path, {**base, **values}))
+    if kind == 'prod' and os.path.isfile(DEPLOY_ENV_FILE):
+        paths.insert(0, DEPLOY_ENV_FILE)
+    if os.path.isfile(LOCAL_ENV_FILE):
+        paths.append(LOCAL_ENV_FILE)
+    values: dict[str, str] = {}
+    for path in paths:
+        file_values = parse_env_file(path, {**base, **values})
+        if path == PROD_ENV_FILE:
+            _warn_deploy_keys(path, file_values)
+        values.update(file_values)
     return values
 
 

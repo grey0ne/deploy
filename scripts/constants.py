@@ -3,7 +3,7 @@ from dataclasses import dataclass, field
 
 from scripts.errors import EnvConfigError  # noqa: F401  (re-exported)
 from scripts.paths import (  # noqa: F401  (re-exported for existing imports)
-    BASE_ENV_FILE, COMPOSE_DIR, DEPLOY_DIR, DEV_ENV_FILE, DJANGO_DATA_DIR, DJANGO_DIR, ENV_DIR,
+    BASE_ENV_FILE, COMPOSE_DIR, DEPLOY_DIR, DEPLOY_ENV_FILE, DEV_ENV_FILE, DJANGO_DATA_DIR, DJANGO_DIR, ENV_DIR,
     FASTAPI_BUILD_CONTEXT, NEXTJS_DIR, PROD_ENV_FILE, PROJECT_DIR, VERSION_FILE,
 )
 
@@ -114,7 +114,7 @@ def check_registry_config():
     missing = [key for key, attr in REGISTRY_ENV_VARS.items() if not getattr(project_env, attr)]
     if missing:
         raise EnvConfigError(
-            f'Registry is not configured. Fill in {", ".join(missing)} in {PROD_ENV_FILE}'
+            f'Registry is not configured. Fill in {", ".join(missing)} in {DEPLOY_ENV_FILE}'
         )
 
 def get_docker_image_prefix():

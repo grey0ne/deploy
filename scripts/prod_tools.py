@@ -7,7 +7,7 @@ from typing import IO
 
 from scripts.compose.services import POSTGRES_IMAGE
 from scripts.constants import get_docker_image_prefix, project_env
-from scripts.paths import BACKUP_DIR
+from scripts.paths import BACKUP_DIR, DEPLOY_ENV_FILE
 from scripts.printing import print_status
 
 
@@ -18,7 +18,7 @@ def _ssh(command: str, *, stdin: IO[str] | None = None, stdout: IO[str] | None =
 def _require(key: str) -> str:
     value = os.environ.get(key)
     if not value:
-        raise SystemExit(f'{key} is not set in environment/env.prod')
+        raise SystemExit(f'{key} is not set in environment/env.prod or {DEPLOY_ENV_FILE}')
     return value
 
 

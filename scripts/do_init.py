@@ -13,6 +13,7 @@ from scripts.droplet_choice import NewDroplet, choose_droplet
 from scripts.constants import (
     project_env, STATUS_CHECK_INTERVAL
 )
+from scripts.paths import DEPLOY_ENV_FILE
 
 
 def _resolve(domain: str) -> str | None:
@@ -32,7 +33,8 @@ def init_do_infra():
 
     for var_name, value in REQUIRED_VARS.items():
         if not value:
-            print(f"{var_name} is not set")
+            where = DEPLOY_ENV_FILE if var_name == 'DO_TOKEN' else 'environment/env.prod'
+            print(f"{var_name} is not set (expected in {where})")
             return
     # Asked before anything is created: an existing droplet or a new one from the template
     choice = choose_droplet(

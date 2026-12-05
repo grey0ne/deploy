@@ -185,8 +185,8 @@ New project on the existing server (the usual case):
    other users.
 3. Do **not** run `initprod` / `deploybalancer`: they reinstall Docker and the shared balancer.
 
-`pc initinfra` automates DNS + database + firewall. It needs `DO_TOKEN` and
-`DATABASE_USER=<cluster admin user>` in `env.prod` (`PG_CLUSTER_NAME` defaults to `communal-db`;
+`pc initinfra` automates DNS + database + firewall. It needs `DO_TOKEN` in
+`~/environment/env.deploy` (section 4.4) and `DATABASE_USER=<cluster admin user>` in `env.prod` (`PG_CLUSTER_NAME` defaults to `communal-db`;
 the database is `DATABASE_NAME`, default `<name>`). Before creating anything it lists the droplets
 of the account and asks which one to deploy to (default: `DO_DROPLET_NAME`, otherwise the droplet
 the domain already points to) or offers a new droplet from the template (`<name>-app` or another
@@ -226,9 +226,6 @@ files are served through permission checked application endpoints.
 DJANGO_SECRET_KEY=<new random value, not the dev one>
 NODE_ENV=production
 
-REGISTRY_USERNAME=<GitHub user>
-REGISTRY_PASSWORD=<GitHub token with write:packages; same as in other projects>
-
 DATABASE_NAME=<name>
 DATABASE_USER=<cluster admin user>
 DATABASE_PASSWORD=…
@@ -246,13 +243,18 @@ S3_STATIC_BUCKET=<name>-static
 SENTRY_ORG=grey
 SENTRY_DSN=<DSN of <name>-backend>
 NEXT_PUBLIC_SENTRY_FRONTEND_DSN=<DSN of <name>-frontend>
-SENTRY_RELEASE_TOKEN=<organization token, same in all projects>
 ```
+
+Deploy credentials are not in `env.prod` (it is copied to the server and becomes the containers'
+environment): `REGISTRY_USERNAME`, `REGISTRY_PASSWORD` (GitHub token with `write:packages`),
+`SENTRY_RELEASE_TOKEN` (organization token) and `DO_TOKEN` live in `~/environment/env.deploy`,
+shared by every project on this machine (README, "Deploy credentials"). Usually it already
+exists; check only that the variable names are present, never print the values.
 
 Optional: `EXTRA_DOMAINS` (comma separated, served by the default backend),
 `NEXT_PUBLIC_GTAG`, `NEXT_PUBLIC_YM_ID`, project specific keys (OAuth clients, …).
 `PROJECT_VERSION` / `NEXT_PUBLIC_VERSION` are written (added if missing) by `deployprod`.
-Shared credentials (registry, Spaces keys, database, Sentry release token) can be copied from
+Shared credentials (Spaces keys, database) can be copied from
 another project's `env.prod` with the user's consent; never print them or commit them.
 
 `NEXT_PUBLIC_*` values are baked into the frontend at build time (`deployprod` writes them to

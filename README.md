@@ -43,8 +43,30 @@ git submodule sync deploy
 |---|---|
 | `environment/env.base` | Shared project settings: `PROJECT_NAME`, `PROJECT_DOMAIN`; `REGISTRY_HOSTNAME` (`ghcr.io`) and `REGISTRY_NAMESPACE` (`grey0ne`) only to override the defaults |
 | `environment/env.dev` | Development secrets and overrides |
-| `environment/env.prod` | Production secrets |
+| `environment/env.prod` | Production secrets of the project — copied to the server as the containers' environment |
 | `environment/version` | Release version, bumped by `deployprod` |
+| `~/environment/env.deploy` | Deploy credentials of this machine, shared by all projects (below); not part of the project |
+
+### Deploy credentials
+
+Credentials that only the deploy machine needs live outside the project, in
+`~/environment/env.deploy` (another path: `DEPLOY_ENV_FILE` in the shell). Production commands
+load it first, before `env.base` / `env.prod`, and it is never copied to the server, so the
+containers do not get these tokens. Development commands do not load it.
+
+```
+REGISTRY_USERNAME=<GitHub user>
+REGISTRY_PASSWORD=<GitHub token with write:packages>
+SENTRY_RELEASE_TOKEN=<Sentry organization token>
+DO_TOKEN=<DigitalOcean API token>
+DO_KEY_FINGERPRINT=<SSH key of new droplets>   # optional, not a secret
+```
+
+The file is optional (`deployprod` stops at the registry check without it). A value in
+`env.prod` overrides it; `REGISTRY_*`, `SENTRY_RELEASE_TOKEN` or `DO_TOKEN` left in `env.prod` are
+reported on every production command, because env.prod reaches the containers. Moving them:
+`mkdir -p ~/environment && chmod 700 ~/environment`, move the lines from `environment/env.prod`
+into `~/environment/env.deploy`, `chmod 600 ~/environment/env.deploy`.
 
 ## deploy.json
 
@@ -160,8 +182,8 @@ defined by the HTTP API only (`/api/openapi.json`, auth cookies and endpoints).
 
 Run from the project root as `pc <command>` (or `./deploy/dc <command>`; `pc help` lists them).
 Development commands load `env.base` + `env.dev` and regenerate the dev compose files first;
-production commands load `env.base` + `env.prod` and never touch the dev files (`.env` is applied
-last in both). Anything that is not a command below goes to `docker compose` with the dev compose
+production commands load `~/environment/env.deploy` + `env.base` + `env.prod` and never touch the
+dev files (`.env` is applied last in both). Anything that is not a command below goes to `docker compose` with the dev compose
 file (`pc logs -f fastapi`, `pc run --rm -T nextjs npm ci`, …).
 
 The frontend production build is checked with `pc run --rm -T nextjs npm run build`. Do not set

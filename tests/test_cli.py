@@ -57,7 +57,7 @@ class EnvFileTest(unittest.TestCase):
         dev = write('URL=http://localhost\nDEBUG=1\n')
         prod = write('SECRET=s\n')
         with mock.patch.multiple(env_files, BASE_ENV_FILE=base, DEV_ENV_FILE=dev, PROD_ENV_FILE=prod,
-                                 LOCAL_ENV_FILE='/nonexistent/.env'):
+                                 LOCAL_ENV_FILE='/nonexistent/.env', DEPLOY_ENV_FILE='/nonexistent/env.deploy'):
             self.assertEqual(env_files.read_environment('dev', {}), {
                 'PROJECT_NAME': 'demo', 'URL': 'http://localhost', 'DEBUG': '1',
             })
@@ -66,9 +66,32 @@ class EnvFileTest(unittest.TestCase):
                 'PROJECT_NAME': 'demo', 'URL': 'https://demo', 'SECRET': 's',
             })
         with mock.patch.multiple(env_files, BASE_ENV_FILE=base, PROD_ENV_FILE='/nonexistent/env.prod',
-                                 LOCAL_ENV_FILE='/nonexistent/.env'):
+                                 LOCAL_ENV_FILE='/nonexistent/.env', DEPLOY_ENV_FILE='/nonexistent/env.deploy'):
             with self.assertRaisesRegex(EnvFileError, 'env.prod is required for prod commands'):
                 env_files.read_environment('prod', {})
+
+    def test_deploy_credentials(self) -> None:
+        deploy = write('REGISTRY_PASSWORD=token\nSENTRY_RELEASE_TOKEN=sentry\n')
+        base = write('PROJECT_NAME=demo\n')
+        dev = write('DEBUG=1\n')
+        prod = write('SECRET=s\nSENTRY_RELEASE_TOKEN=override\n')
+        with mock.patch.multiple(env_files, BASE_ENV_FILE=base, DEV_ENV_FILE=dev, PROD_ENV_FILE=prod,
+                                 LOCAL_ENV_FILE='/nonexistent/.env', DEPLOY_ENV_FILE=deploy), \
+                mock.patch.object(env_files, 'print_warning') as warning:
+            # Dev commands never see the deploy credentials.
+            self.assertEqual(env_files.read_environment('dev', {}), {'PROJECT_NAME': 'demo', 'DEBUG': '1'})
+            warning.assert_not_called()
+            # Production: loaded first, the project files override them, leftovers in env.prod are reported.
+            self.assertEqual(env_files.read_environment('prod', {}), {
+                'REGISTRY_PASSWORD': 'token', 'SENTRY_RELEASE_TOKEN': 'override', 'PROJECT_NAME': 'demo', 'SECRET': 's',
+            })
+            warning.assert_called_once()
+            self.assertIn('SENTRY_RELEASE_TOKEN', warning.call_args.args[0])
+            self.assertNotIn('REGISTRY_PASSWORD', warning.call_args.args[0])
+        # Optional: production works without it.
+        with mock.patch.multiple(env_files, BASE_ENV_FILE=base, PROD_ENV_FILE=write('SECRET=s\n'),
+                                 LOCAL_ENV_FILE='/nonexistent/.env', DEPLOY_ENV_FILE='/nonexistent/env.deploy'):
+            self.assertEqual(env_files.read_environment('prod', {}), {'PROJECT_NAME': 'demo', 'SECRET': 's'})
 
 
 class RegistryTest(unittest.TestCase):

@@ -3,13 +3,13 @@ import os
 from scripts.http_request import request
 from scripts.helpers import save_env_option, run_command
 from scripts.printing import print_status, print_warning
-from scripts.constants import project_env, VERSION_FILE
+from scripts.constants import project_env, DEPLOY_ENV_FILE, VERSION_FILE
 
 INITIAL_VERSION = '0.0.0'
 
 def sentry_release(version: str):
     if not project_env.sentry_release_token:
-        print_warning('SENTRY_RELEASE_TOKEN is not set. Skipping Sentry release.')
+        print_warning(f'SENTRY_RELEASE_TOKEN is not set in {DEPLOY_ENV_FILE}. Skipping Sentry release.')
         return
     print_status(f'Sending verion {version} to Sentry. Projects {project_env.sentry_projects.replace(",", ", ")}')
     headers = {
