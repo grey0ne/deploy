@@ -129,7 +129,7 @@ class InitInfraTest(unittest.TestCase):
     def test_existing_droplet_is_not_created(self) -> None:
         mocks = self.run_init(Choice(DROPLETS[0], 'web'))
         mocks['get_or_create_droplet'].assert_not_called()
-        mocks['save_env_option'].assert_any_call('DO_DROPLET_NAME', 'web')
+        mocks['save_env_option'].assert_any_call('DO_DROPLET_NAME', 'web', create=True)
         mocks['ensure_a_record'].assert_called_once_with('demo.example.com', '1.1.1.1')
         mocks['add_pg_firewall_rule'].assert_called_once_with('c1', 1)
 

@@ -51,7 +51,7 @@ def init_do_infra():
     if choice.droplet is None and not project_env.do_ssh_fingerprint:
         print("DO_KEY_FINGERPRINT is not set: a new droplet needs the SSH key to log in")
         return
-    save_env_option('DO_DROPLET_NAME', choice.name)
+    save_env_option('DO_DROPLET_NAME', choice.name, create=True)
     project_data = get_or_create_project(project_env.project_name, project_env.project_description)
     print(f"Using DO project {project_env.project_name} with id {project_data['id']}")
     droplet_data = choice.droplet or get_or_create_droplet(choice.name, project_data["id"])
