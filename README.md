@@ -293,12 +293,12 @@ Production:
 
 | Command | What it does |
 |---|---|
-| `deployprod` | Bump the version, build and push images of enabled components and of the proxy (`linux/amd64`), render the Swarm compose, migrate each backend, update the stack, upload the proxy config (validated on the server) and wait until every domain serves a valid certificate. A new `PROXY_VERSION` is rolled out first. |
+| `deployprod` | Bump the version, build and push images of enabled components and, when its sources changed, of the proxy (`linux/amd64`), render the Swarm compose, migrate each backend, update the stack, upload the proxy config (validated on the server) and wait until every domain serves a valid certificate. A new `PROXY_VERSION` is rolled out first. |
 | `removeprod [--yes]` | Remove the project runtime from the server: the proxy sites (the domains stop being served), the Swarm stack, `prod.yml` and the env files of `/app/<project>`, the project images. The database, S3, `/app/<project>/backend_data`, the shared balancer and the images in the registry are kept, so `deployprod` brings the project back. Asks for the project name unless `--yes`. |
 | `infrascripts` | Run the project's `infrascripts/*.sh` as root on the production server, in name order, over ssh (`bash -s`, `PROJECT_NAME` and `PROJECT_DOMAIN` exported); the first failure stops. For server preparation only this project needs (e.g. the host MTA off port 25 for a mail server). The server is shared: scripts touch only what the project needs and must be idempotent. Also run by `initinfra` on the chosen droplet. |
 | `dbuser` | The project's own database user in the cluster: creates `DATABASE_USER` (default the project name) with a new password, makes it the owner of `DATABASE_NAME` and of its objects, revokes the other roles' access, writes `DATABASE_*` into `env.prod` (then `deployprod`). SQL runs on the server as the cluster admin read from the DigitalOcean API. Moves a project off `doadmin`; idempotent. Also run by `initinfra`. |
 | `certprod` | Check that every production domain serves a valid certificate (the proxy issues and renews them). |
-| `initprod`, `deploybalancer` | Set up Docker and the balancer on the server; build and push the proxy image, (re)start the production proxy. |
+| `initprod`, `deploybalancer` | Set up Docker and the balancer on the server; build and push the proxy image unless the registry already has it from the same sources, (re)start the production proxy. |
 | `djangoprod …`, `fastapiprod …` | One-off command in the production image (`manage.py …` / the given command). |
 | `logsprod <service>` | `docker service logs` of a production service. |
 
@@ -314,7 +314,13 @@ never affects the others. In production it gets and renews Let's Encrypt certifi
 In dev the image `deploy-proxy:<PROXY_VERSION>` is built by `dc up` when the tag is missing. For
 production it is built locally (`linux/amd64`) and pushed with the project images as
 `<REGISTRY_HOSTNAME>/<REGISTRY_NAMESPACE>/deploy-proxy:<PROXY_VERSION>`: no project name, so the
-projects of one namespace share the balancer image. Bump `PROXY_VERSION` with every change of
+projects of one namespace share the balancer image. It is built and pushed **only when its sources
+changed**: the build inputs (`Dockerfile`, `go.mod`, `go.sum`, `*.go`) are fingerprinted into the
+label `deploy.source-fingerprint`, and `deployprod` / `deploybalancer` first read the label of the
+published tag from the registry (after the login, before the version bump). The same fingerprint:
+nothing is built or pushed; a missing tag, an image published before the label or an unreachable
+registry: build (a local image with the fingerprint is reused) and push; another fingerprint under
+the same version stops the deploy — `proxy/` changed without a `PROXY_VERSION` bump. Bump `PROXY_VERSION` with every change of
 `proxy/`; `deployprod` then rolls the new version out when the balancer runs an older one. The
 balancer is shared, so it is never downgraded: a project with an older deploy submodule keeps a
 newer running balancer (and validates its config with it), `deploybalancer` refuses, and `dc up`

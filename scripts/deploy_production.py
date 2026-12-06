@@ -4,7 +4,7 @@ import tempfile
 
 from scripts.shell_commands import get_init_swarm_script
 from scripts.commands import (
-    check_spa_sources,
+    check_spa_sources, plan_proxy_image,
     copy_to_remote, get_image_hash, update_swarm, check_prod_https, ensure_balancer,
     collect_static, upload_images, login_registry, build_images, deployed_proxy_reference,
 )
@@ -101,11 +101,13 @@ def deploy_production():
     config = get_deploy_config()
     if config.spa.enabled:
         check_spa_sources(config.spa)  # before the version bump: fail without side effects
+    # The registry is asked whether the balancer image must be rebuilt (also before the bump)
+    login_registry()
+    proxy_plan = plan_proxy_image()
     new_version = update_version()
 
-    build_images()
-    login_registry()
-    upload_images()
+    build_images(proxy_plan)
+    upload_images(proxy_plan)
 
     # Release version after build to avoid debug releases
     release_version(new_version)

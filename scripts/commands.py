@@ -11,7 +11,7 @@ from scripts.compose.services import (
     GENERATED_DIR, PROD_BALANCER_DIR, PROD_PROXY_ACME_DIR, PROD_PROXY_SITES_DIR, PROXY_DIR, prod_proxy_image,
 )
 from scripts.deploy_config import DeployConfigError, SpaConfig, get_deploy_config
-from scripts import nextjs_image, proxy_version, swarm_progress
+from scripts import nextjs_image, proxy_image, proxy_version, swarm_progress
 from scripts.helpers import run_command, run_remote_commands, remote_command_output, remote_command_succeeds
 from scripts.printing import print_error, print_status, print_warning
 from scripts.proxy.configuration import prod_sites, site_domains
@@ -95,8 +95,29 @@ def update_swarm(compose_file: str, stack_name: str, prune: bool = False):
     print_status("Prune images")
     run_remote_commands(['docker image prune -f',])
 
-def build_proxy_image():
-    build_image("proxy", f"{PROXY_DIR}/Dockerfile", PROXY_DIR, image=prod_proxy_image())
+def plan_proxy_image() -> proxy_image.ProxyPlan:
+    """Whether the balancer image of PROXY_VERSION must be built and pushed (proxy_image.py);
+    reads the registry, so the login comes first."""
+    proxy_plan = proxy_image.plan_publish(prod_proxy_image(), PROXY_DIR)
+    print_status(f"Balancer image: {proxy_plan.reason}" + ("" if proxy_plan.publish else ", not rebuilt"))
+    return proxy_plan
+
+
+def build_proxy_image(proxy_plan: proxy_image.ProxyPlan) -> None:
+    if not proxy_plan.publish:
+        return
+    if proxy_image.local_image_is_current(proxy_plan):
+        print_status(f"Reusing the local {proxy_plan.image} built from the same sources")
+        return
+    build_image(
+        "proxy", f"{PROXY_DIR}/Dockerfile", PROXY_DIR, image=proxy_plan.image,
+        extra_args=['--label', f'{nextjs_image.FINGERPRINT_LABEL}={proxy_plan.fingerprint}'],
+    )
+
+
+def push_proxy_image(proxy_plan: proxy_image.ProxyPlan) -> None:
+    if proxy_plan.publish:
+        run_command(f"docker push {proxy_plan.image}")
 
 
 def deployed_proxy_reference() -> str | None:
@@ -144,9 +165,10 @@ def setup_balancer():
             f'The balancer runs {deployed}, newer than {prod_proxy_image()} of this deploy version: '
             'update the deploy submodule first'
         )
-    build_proxy_image()
     login_registry()
-    run_command(f"docker push {prod_proxy_image()}")
+    proxy_plan = plan_proxy_image()
+    build_proxy_image(proxy_plan)
+    push_proxy_image(proxy_plan)
     start_balancer()
 
 
@@ -189,11 +211,11 @@ def collect_static():
         f"docker run --rm -i --env-file={BASE_ENV_FILE} --env-file={PROD_ENV_FILE} -v {DJANGO_DIR}:/app/src -v {DEPLOY_DIR}:/app/deploy {CONTAINER_DEPLOY_ENV} {project_env.project_name}-django python /app/deploy/scripts/collect_static.py"
     )
 
-def upload_images():
+def upload_images(proxy_plan: proxy_image.ProxyPlan):
     print_status("Uploading images to registry")
     for component in get_deploy_config().components:
         run_command(f"docker push {get_docker_image_prefix()}-{component}")
-    run_command(f"docker push {prod_proxy_image()}")
+    push_proxy_image(proxy_plan)
 
 def login_registry():
     run_command(get_login_registry_script())
@@ -253,7 +275,7 @@ def nextjs_sentry_build_args(version: str) -> list[str]:
         print_warning(f'SENTRY_RELEASE_TOKEN is not set in {DEPLOY_ENV_FILE}. Frontend source maps will not be uploaded to Sentry.')
     return args
 
-def build_images():
+def build_images(proxy_plan: proxy_image.ProxyPlan):
     config = get_deploy_config()
     if config.django.enabled:
         build_image(
@@ -268,7 +290,7 @@ def build_images():
         build_image("go", GO_PROD_DOCKERFILE, GO_DIR, spa_build_args(config.spa) if config.spa.backend == 'go' else [])
     if config.nextjs.enabled:
         build_nextjs_image()
-    build_proxy_image()
+    build_proxy_image(proxy_plan)
 
 
 def build_nextjs_image() -> None:

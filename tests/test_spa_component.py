@@ -14,7 +14,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.environ.setdefault('PROJECT_NAME', 'demo')
 os.environ.setdefault('PROJECT_DOMAIN', 'demo.example.com')
 
-from scripts import commands, deploy_config  # noqa: E402
+from scripts import commands, deploy_config, proxy_image  # noqa: E402
 from scripts.compose import go_image, services  # noqa: E402
 from scripts.deploy_config import DeployConfig, DeployConfigError, GoConfig, SpaConfig  # noqa: E402
 from scripts.proxy import configuration  # noqa: E402
@@ -158,7 +158,7 @@ class SpaBuildTest(unittest.TestCase):
                 mock.patch.object(commands, 'check_spa_sources'), \
                 mock.patch.object(commands, 'build_proxy_image'), \
                 mock.patch.object(commands, 'build_image') as build:
-            commands.build_images()
+            commands.build_images(proxy_image.ProxyPlan('proxy:1', 'fp', False, 'unchanged'))
         service, _, _, args = build.call_args.args
         self.assertEqual(service, 'go')
         self.assertEqual(args, ['--build-context', f'spa_src={GO_SPA.spa.path}'])
