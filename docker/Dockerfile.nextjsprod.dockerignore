@@ -1,0 +1,8 @@
+# Build artifacts and dependencies of the dev container: the image installs and builds its own.
+# Files ignored by git are not part of the source fingerprint (scripts/nextjs_image.py), so keep
+# generated stuff out of the context. .env is written by the deploy with NEXT_PUBLIC_* values.
+**/node_modules
+.next
+*.tsbuildinfo
+**/.git
+**/.DS_Store

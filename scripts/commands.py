@@ -11,7 +11,7 @@ from scripts.compose.services import (
     GENERATED_DIR, PROD_BALANCER_DIR, PROD_PROXY_ACME_DIR, PROD_PROXY_SITES_DIR, PROXY_DIR, prod_proxy_image,
 )
 from scripts.deploy_config import get_deploy_config
-from scripts import proxy_version, swarm_progress
+from scripts import nextjs_image, proxy_version, swarm_progress
 from scripts.helpers import run_command, run_remote_commands, remote_command_output, remote_command_succeeds
 from scripts.printing import print_error, print_status, print_warning
 from scripts.proxy.configuration import prod_sites, site_domains
@@ -211,13 +211,16 @@ def build_image(
     run_command(command)
 
 
-def nextjs_sentry_build_args() -> list[str]:
+def nextjs_fingerprint_build_args() -> dict[str, str]:
+    """Build args of the Next.js image besides the release, which changes every deploy."""
+    return {'PROJECT_NAME': project_env.project_name, 'SENTRY_ORG': project_env.sentry_org}
+
+
+def nextjs_sentry_build_args(version: str) -> list[str]:
     """Build args and secret for the Sentry source maps upload in the Next.js build (next.config.ts)."""
-    args = [
-        '--build-arg', f'PROJECT_NAME={project_env.project_name}',
-        '--build-arg', f'SENTRY_ORG={project_env.sentry_org}',
-        '--build-arg', f'SENTRY_RELEASE={os.environ.get("NEXT_PUBLIC_VERSION", "")}',
-    ]
+    args: list[str] = []
+    for key, value in (nextjs_fingerprint_build_args() | {'SENTRY_RELEASE': version}).items():
+        args += ['--build-arg', f'{key}={value}']
     if project_env.sentry_release_token:
         # Read by docker from the environment of this process: the token never appears on the command line
         args += ['--secret', 'id=sentry_release_token,env=SENTRY_RELEASE_TOKEN']
@@ -239,13 +242,34 @@ def build_images():
         write_go_dockerfiles(config)
         build_image("go", GO_PROD_DOCKERFILE, GO_DIR)
     if config.nextjs.enabled:
-        # Nextjs build requires env file to hardcode NEXT_PUBLIC_* variables
-        create_next_public_env_file()
-        build_image(
-            "nextjs", f"{DEPLOY_DIR}/docker/Dockerfile.nextjsprod", NEXTJS_DIR, nextjs_sentry_build_args(),
-        )
-        run_command(f"rm {NEXTJS_DIR}/.env")
+        build_nextjs_image()
     build_proxy_image()
+
+
+def build_nextjs_image() -> None:
+    """Builds the Next.js image unless the local one was built from the same sources (nextjs_image.py)."""
+    image = f"{get_docker_image_prefix()}-nextjs"
+    dockerfile = f"{DEPLOY_DIR}/docker/Dockerfile.nextjsprod"
+    inputs = nextjs_image.build_inputs(
+        nextjs_fingerprint_build_args(), os.environ, bool(project_env.sentry_release_token),
+    )
+    fingerprint = nextjs_image.source_fingerprint(NEXTJS_DIR, dockerfile, inputs)
+    if nextjs_image.is_up_to_date(image, fingerprint):
+        built_version = nextjs_image.image_labels(image).get(nextjs_image.VERSION_LABEL, 'unknown')
+        print_status(f"Frontend sources unchanged, reusing the nextjs image of version {built_version}")
+        return
+    if fingerprint is None:
+        print_warning(f"{NEXTJS_DIR} is not in a git work tree: the nextjs image is always rebuilt")
+    version = os.environ.get(nextjs_image.VERSION_VARIABLE, "")
+    labels = ['--label', f'{nextjs_image.VERSION_LABEL}={version}']
+    if fingerprint is not None:
+        labels += ['--label', f'{nextjs_image.FINGERPRINT_LABEL}={fingerprint}']
+    # Nextjs build requires env file to hardcode NEXT_PUBLIC_* variables
+    create_next_public_env_file()
+    try:
+        build_image("nextjs", dockerfile, NEXTJS_DIR, nextjs_sentry_build_args(version) + labels, image=image)
+    finally:
+        os.remove(f"{NEXTJS_DIR}/.env")
 
 
 HTTPS_CHECK_TIMEOUT = 180

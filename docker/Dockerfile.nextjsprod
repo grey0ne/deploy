@@ -3,10 +3,13 @@ FROM node:26.13.0-alpine
 
 WORKDIR /app
 
-COPY package.json tsconfig.json /app/
+# Dependencies first: this layer is reused until package.json / package-lock.json change.
+# The lock file (when the project has one) pins the same versions as in dev.
+COPY package.json package-lock.json* tsconfig.json /app/
 
-RUN npm install -y
+RUN if [ -f package-lock.json ]; then npm ci; else npm install -y; fi
 
+# Dockerfile.nextjsprod.dockerignore keeps node_modules, .next and other artifacts out
 COPY . /app/
 
 # Sentry source maps upload (next.config.ts). Not secret, so plain build args
