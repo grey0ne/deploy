@@ -10,6 +10,7 @@ from scripts.do_utils import (
 )
 from scripts.helpers import save_env_option
 from scripts.db_user import DatabaseUserError, setup_database_user
+from scripts.infra_scripts import InfraScriptError, find_scripts, project_script_env, run_infra_scripts
 from scripts.droplet_choice import NewDroplet, choose_droplet
 from scripts.constants import (
     project_env, STATUS_CHECK_INTERVAL
@@ -77,3 +78,10 @@ def init_do_infra():
     except DatabaseUserError as e:
         print(f"Database user not set up: {e}")
         print("After fixing it run `pc dbuser` (a new droplet needs `pc initprod` first)")
+    # The project's own preparation of the server (infrascripts/*.sh)
+    if find_scripts():
+        try:
+            run_infra_scripts(f'root@{public_address}', project_script_env())
+        except InfraScriptError as e:
+            print(f"Infra scripts stopped: {e}")
+            print("After fixing it run `pc infrascripts`")

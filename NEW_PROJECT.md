@@ -197,7 +197,10 @@ separately). DNS: the A record of `PROJECT_DOMAIN` goes into the most specific z
 that points elsewhere is repointed only after a confirmation, and a zone outside DigitalOcean is
 reported (create the record at its DNS provider). It writes `DO_DROPLET_NAME` into `env.prod`, then sets up the database user like `pc dbuser`
 (below) over ssh to the chosen droplet; on a new droplet without Docker this step is skipped with a
-message: run `pc dbuser` after `pc initprod`. It is interactive: the user runs it.
+message: run `pc dbuser` after `pc initprod`. Last it runs the project's `infrascripts/*.sh`
+(if any) as root on the droplet, like `pc infrascripts`: server preparation that only this project
+needs, e.g. a mail server takes port 25 from the host's MTA. They must be idempotent and leave the
+other projects of the shared server alone. It is interactive: the user runs it.
 Confirm with the user before running it: it creates paid resources.
 
 A project on a new dedicated server: `initinfra` (droplet, DNS, database), then `initprod`

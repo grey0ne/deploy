@@ -17,6 +17,8 @@ COMPOSE_DIR = os.path.join(DEPLOY_DIR, 'compose')
 GENERATED_COMPOSE_DIR = os.path.join(COMPOSE_DIR, 'generated')
 BACKUP_DIR = os.path.join(PROJECT_DIR, 'backup')
 VERSION_FILE = os.path.join(ENV_DIR, 'version')
+# Optional shell scripts that prepare the production server for the project (infra_scripts.py).
+INFRA_SCRIPTS_DIR = os.path.join(PROJECT_DIR, 'infrascripts')
 BASE_ENV_FILE = os.path.join(ENV_DIR, 'env.base')
 PROD_ENV_FILE = os.path.join(ENV_DIR, 'env.prod')
 DEV_ENV_FILE = os.path.join(ENV_DIR, 'env.dev')

@@ -38,6 +38,7 @@ git submodule sync deploy
   go_backend/        Go module (go.mod), main package ./cmd/server by default      (if "go")
   nextjs_frontend/   Next.js app                                                   (if "nextjs")
   backend_data/      Django runtime data in dev (name kept for existing deployments)
+  infrascripts/      optional *.sh run as root on the production server (initinfra, dc infrascripts)
 ```
 
 | File | Purpose |
@@ -254,6 +255,7 @@ Production:
 |---|---|
 | `deployprod` | Bump the version, build and push images of enabled components and of the proxy (`linux/amd64`), render the Swarm compose, migrate each backend, update the stack, upload the proxy config (validated on the server) and wait until every domain serves a valid certificate. A new `PROXY_VERSION` is rolled out first. |
 | `removeprod [--yes]` | Remove the project runtime from the server: the proxy sites (the domains stop being served), the Swarm stack, `prod.yml` and the env files of `/app/<project>`, the project images. The database, S3, `/app/<project>/backend_data`, the shared balancer and the images in the registry are kept, so `deployprod` brings the project back. Asks for the project name unless `--yes`. |
+| `infrascripts` | Run the project's `infrascripts/*.sh` as root on the production server, in name order, over ssh (`bash -s`, `PROJECT_NAME` and `PROJECT_DOMAIN` exported); the first failure stops. For server preparation only this project needs (e.g. the host MTA off port 25 for a mail server). The server is shared: scripts touch only what the project needs and must be idempotent. Also run by `initinfra` on the chosen droplet. |
 | `dbuser` | The project's own database user in the cluster: creates `DATABASE_USER` (default the project name) with a new password, makes it the owner of `DATABASE_NAME` and of its objects, revokes the other roles' access, writes `DATABASE_*` into `env.prod` (then `deployprod`). SQL runs on the server as the cluster admin read from the DigitalOcean API. Moves a project off `doadmin`; idempotent. Also run by `initinfra`. |
 | `certprod` | Check that every production domain serves a valid certificate (the proxy issues and renews them). |
 | `initprod`, `deploybalancer` | Set up Docker and the balancer on the server; build and push the proxy image, (re)start the production proxy. |

@@ -101,7 +101,8 @@ class ChooseDropletTest(unittest.TestCase):
 class InitInfraTest(unittest.TestCase):
     """The DigitalOcean calls of init_do_infra after the choice (all mocked)."""
 
-    def run_init(self, choice: Choice, fingerprint: str = 'aa:bb', db_error: Exception | None = None) -> dict[str, mock.Mock]:
+    def run_init(self, choice: Choice, fingerprint: str = 'aa:bb', db_error: Exception | None = None,
+                 scripts: list[str] | None = None, scripts_error: Exception | None = None) -> dict[str, mock.Mock]:
         env = mock.patch.multiple(
             do_init.project_env, do_token='token', do_ssh_fingerprint=fingerprint,
         )
@@ -112,6 +113,8 @@ class InitInfraTest(unittest.TestCase):
                 'list_droplets', 'choose_droplet', 'save_env_option', 'get_or_create_project',
                 'get_or_create_droplet', 'ensure_a_record', 'get_or_create_pg_cluster',
                 'setup_database_user', 'add_pg_firewall_rule', '_resolve',
+                # never the project's real infrascripts/ over ssh
+                'find_scripts', 'run_infra_scripts', 'project_script_env',
             )
         }
         self.addCleanup(mock.patch.stopall)
@@ -122,6 +125,9 @@ class InitInfraTest(unittest.TestCase):
         mocks['get_or_create_droplet'].return_value = droplet(choice.name, '3.3.3.3', 3)
         mocks['get_or_create_pg_cluster'].return_value = cluster
         mocks['setup_database_user'].side_effect = db_error
+        mocks['find_scripts'].return_value = scripts or []
+        mocks['project_script_env'].return_value = {'PROJECT_NAME': 'demo'}
+        mocks['run_infra_scripts'].side_effect = scripts_error
         with mock.patch('builtins.print'):
             do_init.init_do_infra()
         return mocks
@@ -152,6 +158,18 @@ class InitInfraTest(unittest.TestCase):
     def test_database_user_failure_does_not_stop_initinfra(self) -> None:
         mocks = self.run_init(Choice(None, 'demo-app'), db_error=do_init.DatabaseUserError('no docker'))
         mocks['add_pg_firewall_rule'].assert_called_once_with('c1', 3)
+
+    def test_no_infra_scripts_runs_nothing(self) -> None:
+        mocks = self.run_init(Choice(DROPLETS[0], 'web'))
+        mocks['run_infra_scripts'].assert_not_called()
+
+    def test_infra_scripts_run_on_the_droplet(self) -> None:
+        mocks = self.run_init(Choice(DROPLETS[0], 'web'), scripts=['/p/infrascripts/10.sh'])
+        mocks['run_infra_scripts'].assert_called_once_with('root@1.1.1.1', {'PROJECT_NAME': 'demo'})
+
+    def test_infra_script_failure_is_reported(self) -> None:
+        self.run_init(Choice(None, 'demo-app'), scripts=['/p/infrascripts/10.sh'],
+                      scripts_error=do_init.InfraScriptError('10.sh failed with exit code 1'))
 
 
 if __name__ == '__main__':
