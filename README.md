@@ -228,7 +228,7 @@ Development:
 
 | Command | What it does |
 |---|---|
-| `up` | Start the dev balancer and the project. First fixes only what is missing or outdated: dev certificates (generated and trusted; regenerated when they expire within 14 days or do not cover the domain), `/etc/hosts` entries, the `devnet` network, the proxy image and the project's proxy config `$PROXY_CONFIG_DIR/<project>.yaml` (default `~/proxy_configs`; validated with `proxy -check` together with all other projects' configs, then applied by the running proxy without a restart). `sudo` is asked only when a certificate or hosts entry must be added. |
+| `up` | Start the dev balancer and the project. First fixes only what is missing or outdated: dev certificates (generated and trusted; regenerated when they expire within 14 days or do not cover the domain), `/etc/hosts` entries, the `devnet` network, the proxy image and the project's proxy config `$PROXY_CONFIG_DIR/<project>.yaml` (default `~/proxy_configs`; validated with `proxy -check` together with all other projects' configs, then applied by the running proxy without a restart). `sudo` is asked only when a certificate or hosts entry must be added. `dc up --skip-certs` leaves certificates and `/etc/hosts` alone, so it never needs `sudo` (non-interactive runs, agents); existing certificates keep working, missing ones are reported. |
 | `rebuild` | Rebuild images of all enabled components and restart. For Next.js it **deletes `package-lock.json`** and `node_modules` and runs `npm install`; to keep the lock file use `pc build <component>` and `pc run --rm -T nextjs npm ci`. |
 | `migrate` | Django `migrate` and/or `fastapi.migrate_command`. |
 | `test` | `pytest` in each enabled backend container. |

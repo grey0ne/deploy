@@ -121,6 +121,35 @@ class DevBalancerTest(unittest.TestCase):
         self.assertTrue(self.balancer_started(self.up(None)))
         self.assertTrue(self.balancer_started(self.up(DEV_PROXY_IMAGE)))
 
+    def test_skip_certs_is_passed_to_the_balancer_setup(self) -> None:
+        for args, expected in (([], False), (['--skip-certs'], True)):
+            with mock.patch.object(dev_commands, 'ensure_dev_balancer') as ensure, \
+                    mock.patch.object(dev_commands, 'running_dev_proxy_image', return_value=DEV_PROXY_IMAGE), \
+                    mock.patch.object(dev_commands, 'dev_proxy_is_newer', return_value=False), \
+                    mock.patch.object(dev_commands, 'run'):
+                dev_commands.up(args)
+            ensure.assert_called_once_with(skip_certs=expected)
+
+    def test_unknown_up_argument_is_refused(self) -> None:
+        from scripts.errors import UsageError
+        with mock.patch.object(dev_commands, 'ensure_dev_balancer') as ensure, \
+                mock.patch.object(dev_commands, 'run') as run:
+            with self.assertRaises(UsageError):
+                dev_commands.up(['--skip-cert'])
+        ensure.assert_not_called()
+        run.assert_not_called()
+
+    def test_skip_certs_never_touches_certificates_or_hosts(self) -> None:
+        from scripts import dev_balancer
+        with mock.patch.object(dev_balancer, 'ensure_devnet'), \
+                mock.patch.object(dev_balancer, 'ensure_dev_certs') as certs, \
+                mock.patch.object(dev_balancer, 'missing_dev_certs', return_value=[]), \
+                mock.patch.object(dev_balancer, 'render_dev_proxy_config', return_value='sites: []'), \
+                mock.patch.object(dev_balancer, '_config_changed', return_value=False), \
+                mock.patch.object(dev_balancer, 'print_status'):
+            dev_balancer.ensure_dev_balancer(skip_certs=True)
+        certs.assert_not_called()
+
 
 class ProdCheckImageTest(unittest.TestCase):
     """deployprod validates the configs with the running proxy by its digest: no registry pull."""

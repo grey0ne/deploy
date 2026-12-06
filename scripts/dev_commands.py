@@ -10,6 +10,7 @@ from scripts.deploy_config import get_deploy_config
 from scripts.dev_balancer import (
     dev_proxy_is_newer, ensure_dev_balancer, generate_dev_certs, running_dev_proxy_image, update_dev_proxy,
 )
+from scripts.errors import UsageError
 from scripts.paths import BACKUP_DIR, BASE_ENV_FILE, DEV_ENV_FILE, GENERATED_COMPOSE_DIR
 from scripts.printing import print_status
 
@@ -37,11 +38,18 @@ def compose(args: list[str]) -> None:
     run(dev_compose(*args))
 
 
-def up(_args: list[str]) -> None:
+UP_SKIP_CERTS = '--skip-certs'
+
+
+def up(args: list[str]) -> None:
     # Certificates, /etc/hosts and the project's proxy config are created/updated only when
-    # missing or outdated (sudo is asked only then); a changed config is validated first.
+    # missing or outdated (sudo is asked only then; --skip-certs skips certificates and hosts,
+    # so `dc up` never needs sudo); a changed config is validated first.
     # The running proxy picks up config and certificate changes without a restart.
-    ensure_dev_balancer()
+    unknown = [arg for arg in args if arg != UP_SKIP_CERTS]
+    if unknown:
+        raise UsageError(f'dc up: unknown arguments {" ".join(unknown)} (supported: {UP_SKIP_CERTS})')
+    ensure_dev_balancer(skip_certs=UP_SKIP_CERTS in args)
     if dev_proxy_is_newer():
         # Shared by every project: a project with an older deploy submodule must not downgrade it.
         print_status(f'The dev balancer runs {running_dev_proxy_image()}, newer than {DEV_PROXY_IMAGE}: kept')

@@ -3,3 +3,7 @@
 
 class EnvConfigError(Exception):
     """Required environment variables are missing or empty."""
+
+
+class UsageError(Exception):
+    """Wrong arguments of a `dc` command."""

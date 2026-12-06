@@ -19,7 +19,7 @@ DEV_PROXY_CONTAINER = 'proxy'
 from scripts.constants import project_env
 from scripts.deploy_config import get_deploy_config
 from scripts.helpers import run_command
-from scripts.printing import print_status
+from scripts.printing import print_status, print_warning
 from scripts.proxy.configuration import DEV_CERTS_MOUNT, config_file_name, dev_sites, render_sites
 
 DEVNET = 'devnet'
@@ -303,13 +303,32 @@ def ensure_devnet() -> None:
         run_command(f'docker network create {DEVNET}')
 
 
-def ensure_dev_balancer() -> None:
+def missing_dev_certs() -> list[str]:
+    """Names of the project's dev certificates whose files do not exist."""
+    return [
+        cert_name for cert_name, _domain in dev_cert_targets()
+        if not all(os.path.isfile(path) for path in _cert_paths(cert_name))
+    ]
+
+
+def ensure_dev_balancer(*, skip_certs: bool = False) -> None:
     """Prerequisites for `dc up`.
 
-    Raises ProxyConfigError (nothing written) when the new proxy config is invalid.
+    ``skip_certs`` leaves certificates and /etc/hosts alone (the only steps that may ask for sudo),
+    e.g. for non-interactive runs; existing certificates keep working. Raises ProxyConfigError
+    (nothing written) when the new proxy config is invalid.
     """
     ensure_devnet()
-    ensure_dev_certs()
+    if skip_certs:
+        print_status('Certificates and /etc/hosts are not checked (--skip-certs)')
+        missing = missing_dev_certs()
+        if missing:
+            print_warning(
+                f'Missing dev certificates: {", ".join(missing)}. The balancer cannot serve these sites '
+                'over HTTPS until `dc up` without --skip-certs (or `dc gencerts`) creates them.'
+            )
+    else:
+        ensure_dev_certs()
     content = render_dev_proxy_config()
     if not _config_changed(content):
         print_status('Proxy config is up to date')

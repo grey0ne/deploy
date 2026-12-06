@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from scripts.env_files import EnvFileError, EnvKind, load_environment
-from scripts.errors import EnvConfigError
+from scripts.errors import EnvConfigError, UsageError
 from scripts.printing import print_error
 
 Component = Literal['django', 'fastapi', 'go', 'nextjs']
@@ -64,7 +64,8 @@ OPS = 'scripts.commands'
 
 COMMANDS: tuple[Command, ...] = (
     # Development
-    command('up', 'Start the dev balancer and the project (certificates, hosts, proxy config first)',
+    command('up', 'Start the dev balancer and the project (certificates, hosts, proxy config first; '
+            '--skip-certs: no certificates or /etc/hosts, so no sudo)',
             f'{DEV}:up', compose=True),
     command('rebuild', 'Rebuild images; Next.js: delete package-lock.json and node_modules, npm install',
             f'{DEV}:rebuild', compose=True),
@@ -192,7 +193,7 @@ def _report(exc: Exception) -> int | None:
     if isinstance(exc, subprocess.CalledProcessError):
         # The failed command has printed its own error.
         return exc.returncode or 1
-    if isinstance(exc, (EnvFileError, EnvConfigError)):
+    if isinstance(exc, (EnvFileError, EnvConfigError, UsageError)):
         print_error(str(exc))
         return 1
     # Imported here: these modules need the environment.
