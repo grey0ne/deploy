@@ -1,6 +1,6 @@
 # deploy
 
-Shared deploy/dev tooling (`github.com/grey0ne/deploy`, formerly `django-deploy`) for projects built from independent components — Django backend, FastAPI backend, Go backend, Next.js frontend — in any combination. Used as a git submodule at `<project>/deploy` by several projects — keep everything project-agnostic; project specifics come from `deploy.json` and env vars.
+Shared deploy/dev tooling (`github.com/grey0ne/deploy`, formerly `django-deploy`) for projects built from independent components — Django backend, FastAPI backend, Go backend, Next.js frontend, client-side spa built into the Go backend — in any combination. Used as a git submodule at `<project>/deploy` by several projects — keep everything project-agnostic; project specifics come from `deploy.json` and env vars.
 
 ## Expected host project layout
 
@@ -10,6 +10,7 @@ Shared deploy/dev tooling (`github.com/grey0ne/deploy`, formerly `django-deploy`
   fastapi_backend/  FastAPI app with pyproject.toml (default fastapi.packages)              if "fastapi"
   go_backend/       Go module, main package ./cmd/server by default                         if "go"
   nextjs_frontend/  Next.js app                                                             if "nextjs"
+  web_frontend/     client-side app (spa.dir): npm run dev in dev, built into the backend image  if "spa"
   deploy/           this repo
   deploy.json       required: enabled components, routing paths, optional services (see README.md, schema in deploy.schema.json)
   environment/      env.base (committed), env.dev, env.prod (secrets), version
@@ -18,7 +19,7 @@ Shared deploy/dev tooling (`github.com/grey0ne/deploy`, formerly `django-deploy`
 
 Deploy credentials shared by all projects (`REGISTRY_USERNAME`/`REGISTRY_PASSWORD`, `SENTRY_RELEASE_TOKEN`, `DO_TOKEN`, `env_files.DEPLOY_KEYS`) live in `~/environment/env.deploy` (`paths.DEPLOY_ENV_FILE`, overridable by `DEPLOY_ENV_FILE`), loaded by production commands only and never copied to the server. `env.prod` is the runtime environment of the production containers: never tell users to put deploy credentials there.
 
-Never branch on "the stack": every step checks each component on its own (`config.django.enabled`, `config.fastapi.enabled`, `config.go.enabled`, `config.nextjs.enabled`, `config.components`, `config.backends`, `config.backend_paths(backend)`). Paths come from `scripts/constants.py` (`DJANGO_DIR`, `NEXTJS_DIR`, `FASTAPI_BUILD_CONTEXT`, `GO_DIR`). Only `go.ports` publishes TCP ports besides the balancer's 80/443.
+Never branch on "the stack": every step checks each component on its own (`config.django.enabled`, `config.fastapi.enabled`, `config.go.enabled`, `config.nextjs.enabled`, `config.spa.enabled`, `config.components`, `config.backends`, `config.backend_paths(backend)`). `components` are the services with a production image; `dev_components` adds `spa`, which exists only in dev (in production its build is a stage of the backend image: `go_image.spa_stage`, build context `spa_src` from `commands.spa_build_args`). Paths come from `scripts/constants.py` (`DJANGO_DIR`, `NEXTJS_DIR`, `FASTAPI_BUILD_CONTEXT`, `GO_DIR`). Only `go.ports` publishes TCP ports besides the balancer's 80/443.
 
 Scripts resolve paths relative to this layout and must be run from the project root.
 
@@ -28,7 +29,7 @@ Creating a new project (skeleton, dev, production infrastructure, Sentry, first 
 
 - `dc` — main CLI: a `python3.15` script (macOS system `python3` is too old) that calls `scripts/cli.py`. Every command is one `Command` in `cli.COMMANDS` with its handler (`module:function`), the environment it loads (`dev`: env.base + env.dev, `prod`: optional `~/environment/env.deploy` + env.base + env.prod, each + optional `.env`; `None`), whether it uses the dev compose files (regenerated first — production commands never do) and a required component. Unknown args fall through to `docker compose` with the generated dev compose file. Add a command there, never in shell scripts.
 - `pc` — wrapper meant to be copied to `/usr/local/bin/pc` (runs `./deploy/dc`).
-- `docker/` — `Dockerfile.django{dev,prod}`, `Dockerfile.nextjs{dev,prod}`, `Dockerfile.devcontainer`. FastAPI and Go Dockerfiles are generated from `deploy.json` by `scripts/compose/fastapi_image.py` / `scripts/compose/go_image.py` into `compose/generated/`.
+- `docker/` — `Dockerfile.django{dev,prod}`, `Dockerfile.nextjs{dev,prod}`, `Dockerfile.spadev`, `Dockerfile.devcontainer`. FastAPI and Go Dockerfiles are generated from `deploy.json` by `scripts/compose/fastapi_image.py` / `scripts/compose/go_image.py` into `compose/generated/`.
 - `compose/generated/` — dev and balancer compose files, generated from `deploy.json` (gitignored, never edit). `COMPOSE_PROFILES` is deprecated in favour of `deploy.json` `services.*.enabled`.
 - `scripts/` — Python deploy tooling (stdlib only, run with host `python3.15`):
   - `cli.py` — command registry, dispatch and error reporting (no traceback for config/env errors, exit code of a failed subprocess)
@@ -61,7 +62,7 @@ Creating a new project (skeleton, dev, production infrastructure, Sentry, first 
 Image tags are pinned in several places — when bumping, update all of them:
 - `docker/Dockerfile.*` (`FROM`; the Django ones take `ARG PYTHON_IMAGE` whose default must equal `DEFAULT_DJANGO_PYTHON` in `scripts/deploy_config.py`, overridden by `deploy.json` `django.python`)
 - `scripts/compose/fastapi_image.py` — `PYTHON_IMAGE` for the generated FastAPI Dockerfiles
-- `scripts/compose/go_image.py` — `GO_IMAGE`, `GO_RUNTIME_IMAGE`, `AIR_VERSION` for the generated Go Dockerfiles
+- `scripts/compose/go_image.py` — `GO_IMAGE`, `GO_RUNTIME_IMAGE`, `AIR_VERSION` for the generated Go Dockerfiles, `SPA_NODE_IMAGE` (equal to `docker/Dockerfile.spadev`)
 - `scripts/compose/services.py` — `*_IMAGE` constants (postgres, redis, centrifugo, minio) used for dev and prod
 - `dc` (postgres image used for dump/restore)
 - `proxy/Dockerfile` (Go and Alpine) and `proxy/go.mod` — bump `PROXY_VERSION` after changing them
@@ -70,5 +71,5 @@ The Python version in the django/fastapi Dockerfiles and `Dockerfile.devcontaine
 
 ## Dev environment notes
 
-- Dev compose bind-mounts `<project>/nextjs_frontend` → `/app` (nextjs), `<project>/django_backend` → `/app/src` (django), each `fastapi.packages` dir → `/deps/<pkg>` (fastapi) and `<project>/go_backend` → `/app/src` (go). `node_modules` therefore lives on the host but must be installed from inside the Linux container (`dc rebuild` does this).
+- Dev compose bind-mounts `<project>/nextjs_frontend` → `/app` (nextjs), `<project>/django_backend` → `/app/src` (django), each `fastapi.packages` dir → `/deps/<pkg>` (fastapi), `<project>/go_backend` → `/app/src` (go) and `spa.dir` → `/app` with `node_modules` as a volume (spa). `node_modules` therefore lives on the host but must be installed from inside the Linux container (`dc rebuild` does this).
 - Containers are named `${PROJECT_NAME}-<service>` and join the `${PROJECT_NAME}` network plus the shared `devnet` used by the balancer.

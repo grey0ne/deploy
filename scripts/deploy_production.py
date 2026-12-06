@@ -4,6 +4,7 @@ import tempfile
 
 from scripts.shell_commands import get_init_swarm_script
 from scripts.commands import (
+    check_spa_sources,
     copy_to_remote, get_image_hash, update_swarm, check_prod_https, ensure_balancer,
     collect_static, upload_images, login_registry, build_images, deployed_proxy_reference,
 )
@@ -98,6 +99,8 @@ def run_backend_migrations(config: DeployConfig) -> None:
 def deploy_production():
     check_registry_config()
     config = get_deploy_config()
+    if config.spa.enabled:
+        check_spa_sources(config.spa)  # before the version bump: fail without side effects
     new_version = update_version()
 
     build_images()

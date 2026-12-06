@@ -1,8 +1,9 @@
 # deploy
 
 Dev and production tooling — docker compose, images, the shared reverse proxy (`proxy/`, Go), Docker Swarm
-deploy — for projects built from independent components: a **Django** backend, a **FastAPI**
-backend and a **Next.js** frontend, in any combination.
+deploy — for projects built from independent components: a **Django**, **FastAPI** or **Go**
+backend and a **Next.js** frontend or a client-side **spa** (Vite, …) built into the Go backend, in
+any combination.
 
 This repo is used as a git submodule at `deploy/` in each project. Everything here is
 project-agnostic; a project describes itself in `deploy.json` and `environment/`.
@@ -37,6 +38,7 @@ git submodule sync deploy
   fastapi_backend/   FastAPI app with a pyproject.toml (default fastapi.packages)  (if "fastapi")
   go_backend/        Go module (go.mod), main package ./cmd/server by default      (if "go")
   nextjs_frontend/   Next.js app                                                   (if "nextjs")
+  web_frontend/      client-side app, package.json (default spa.dir)               (if "spa")
   backend_data/      Django runtime data in dev (name kept for existing deployments)
   infrascripts/      optional *.sh run as root on the production server (initinfra, dc infrascripts)
 ```
@@ -106,6 +108,17 @@ FastAPI only (all traffic goes to FastAPI), with a shared package installed firs
 ```json
 {
   "fastapi": { "packages": ["shared", "fastapi_backend"], "app": "main:create_app", "factory": true }
+}
+```
+
+Go with a client-side app (Vite dev server in dev, the build embedded into the Go binary in
+production):
+
+```json
+{
+  "go": { "paths": ["api", "health", "login", "complete", "logout"], "migrate_command": "app migrate" },
+  "spa": { "build_output": "internal/web/dist" },
+  "dev": { "postgres": { "enabled": true } }
 }
 ```
 
@@ -186,6 +199,31 @@ production image.
 |---|---|
 | `backend` | Backend for server-side requests (`BACKEND_INTERNAL_URL`) and `dc generatetypes`; required when several backends are enabled, otherwise the only backend. |
 
+`spa` — a client-side web app (Vite, …) served by a backend. In dev it runs `npm run dev` in its
+own container `<name>-spa`; production has **no spa service**: the backend image builds it.
+
+| Field | Meaning |
+|---|---|
+| `backend` | Backend whose production image embeds the build; only `go` for now. Default: the only such backend. |
+| `dir` | Directory of the client, relative to the project root; default `web_frontend`. |
+| `build_output` | Required. Directory inside the backend (`go_backend/<build_output>`) replaced by the build before `go build`, e.g. `internal/web/dist` for `//go:embed`. |
+| `port` | Port of the dev server in its container; default `5173`. |
+
+Contract of the client:
+
+- `npm run dev` listens on `$HOST:$PORT` (the container sets `HOST=0.0.0.0`, `PORT`) and accepts
+  the host `$PUBLIC_DOMAIN`; its HMR WebSocket goes through the balancer: `wss://$PUBLIC_DOMAIN:443`.
+  The container gets no env files (no server secrets in the client).
+- `npm run build` writes into `$SPA_OUT_DIR` when it is set (`/out` in the image build).
+- `package-lock.json` is committed (`npm ci`), `.dockerignore` lists `node_modules` (the host's
+  packages must not reach the build). `deployprod` checks both before bumping the version.
+- `node_modules` of the dev container is a volume (`<name>-spa-node-modules`, Linux binaries);
+  `npm install` runs on every start. The host may keep its own `node_modules` for the editor.
+
+The Go production Dockerfile then has a Node stage (`--platform=$BUILDPLATFORM`, the output is
+platform independent) fed by the build context `spa_src`; `dc test` and migrations are unchanged.
+`spa` and `nextjs` cannot both be enabled.
+
 Top level:
 
 | Field | Meaning |
@@ -201,7 +239,9 @@ Invalid values, overlapping `paths` of two backends, a missing `nextjs.backend` 
 ### Routing
 
 - Each enabled backend gets a proxy route for its `paths` (whole path segments: `api` matches `/api` and `/api/…`, not `/apix`).
-- `/` goes to Next.js when it is enabled; otherwise to `default_backend` (a single backend gets all traffic).
+- `/` goes to Next.js when it is enabled; in dev to the spa dev server when `spa` is enabled (the
+  backend gets only its `paths` there, so list every backend prefix: `api`, `login`, …); otherwise
+  (and for spa in production) to `default_backend` (a single backend gets all traffic).
 - Extra domains (`EXTRA_DOMAINS`) send all traffic to `default_backend`.
 - With Django, `media.<domain>` serves MinIO in dev.
 

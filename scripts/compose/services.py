@@ -17,6 +17,8 @@ from scripts.deploy_config import BackendName, DeployConfig, PortMapping
 
 DJANGO_PORT = 8000
 NEXTJS_PORT = 3000
+# Listen address of the spa dev server in its container (the proxy reaches it over devnet)
+SPA_DEV_HOST = '0.0.0.0'
 BACKEND_PORTS: dict[BackendName, int] = {'django': DJANGO_PORT, 'fastapi': FASTAPI_PORT, 'go': GO_PORT}
 
 GENERATED_DIR = os.path.join(COMPOSE_DIR, 'generated')
@@ -173,6 +175,31 @@ def dev_nextjs_service(config: DeployConfig) -> dict:
     }
     service['environment'] = _nextjs_backend_environment(config)
     return service
+
+
+def spa_dev_url(config: DeployConfig) -> str:
+    return f'http://{project_env.project_name}-spa:{config.spa.port}'
+
+
+def dev_spa_service(config: DeployConfig) -> dict:
+    """The Node dev server of the spa client; production has no such service (the backend image
+    embeds the build, see go_image.py)."""
+    name = project_env.project_name
+    spa = config.spa
+    return {
+        'image': f'{name}-spa',
+        'container_name': f'{name}-spa',
+        'domainname': f'{name}-spa',
+        'build': {'context': spa.path, 'dockerfile': f'{PROJECT_DIR}/deploy/docker/Dockerfile.spadev'},
+        # No env files: the client gets no server secrets.
+        'environment': {
+            'HOST': SPA_DEV_HOST,
+            'PORT': str(spa.port),
+            'PUBLIC_DOMAIN': project_env.project_domain,
+        },
+        'volumes': [f'{spa.path}:/app', 'spa-node-modules:/app/node_modules'],
+        'networks': ['app', 'devnet'],
+    }
 
 
 def dev_postgres_service() -> dict:
@@ -368,6 +395,8 @@ def build_dev_compose(config: DeployConfig) -> dict:
         services['go'] = dev_go_service(config)
     if config.nextjs.enabled:
         services['nextjs'] = dev_nextjs_service(config)
+    if config.spa.enabled:
+        services['spa'] = dev_spa_service(config)
 
     _build_dev_optional_services(config, services)
 
@@ -390,6 +419,8 @@ def build_dev_compose(config: DeployConfig) -> dict:
     if config.go.enabled:
         volumes['go-cache'] = {'driver': 'local', 'name': f'{name}-go-cache'}
         volumes['go-mod'] = {'driver': 'local', 'name': f'{name}-go-mod'}
+    if config.spa.enabled:
+        volumes['spa-node-modules'] = {'driver': 'local', 'name': f'{name}-spa-node-modules'}
 
     return {
         'name': name,

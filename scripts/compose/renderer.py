@@ -29,7 +29,7 @@ def _write_compose(filename: str, data: dict) -> str:
 
 def render_dev_compose(config: DeployConfig | None = None) -> str:
     config = config or get_deploy_config()
-    print_status(f'Rendering dev compose (components: {", ".join(config.components)})')
+    print_status(f'Rendering dev compose (components: {", ".join(config.dev_components)})')
     return _write_compose('dev.yml', build_dev_compose(config))
 
 

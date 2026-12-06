@@ -5,12 +5,12 @@ from scripts.constants import (
 )
 from scripts.paths import BACKUP_DIR, DEPLOY_ENV_FILE
 from scripts.compose.fastapi_image import PROD_DOCKERFILE as FASTAPI_PROD_DOCKERFILE, write_fastapi_dockerfiles
-from scripts.compose.go_image import PROD_DOCKERFILE as GO_PROD_DOCKERFILE, write_go_dockerfiles
+from scripts.compose.go_image import PROD_DOCKERFILE as GO_PROD_DOCKERFILE, SPA_BUILD_CONTEXT, write_go_dockerfiles
 from scripts.compose.renderer import render_prod_balancer_compose
 from scripts.compose.services import (
     GENERATED_DIR, PROD_BALANCER_DIR, PROD_PROXY_ACME_DIR, PROD_PROXY_SITES_DIR, PROXY_DIR, prod_proxy_image,
 )
-from scripts.deploy_config import get_deploy_config
+from scripts.deploy_config import DeployConfigError, SpaConfig, get_deploy_config
 from scripts import nextjs_image, proxy_version, swarm_progress
 from scripts.helpers import run_command, run_remote_commands, remote_command_output, remote_command_succeeds
 from scripts.printing import print_error, print_status, print_warning
@@ -211,6 +211,31 @@ def build_image(
     run_command(command)
 
 
+def check_spa_sources(spa: SpaConfig) -> None:
+    """The spa directory must build reproducibly in the backend image: npm ci needs the lock file,
+    and node_modules of the host (other platform binaries, large) must stay out of the context."""
+    lock = os.path.join(spa.path, 'package-lock.json')
+    if not os.path.isfile(lock):
+        raise DeployConfigError(f'{lock} is missing: the production build runs npm ci (run npm install in {spa.dir}/)')
+    ignore = os.path.join(spa.path, '.dockerignore')
+    entries: list[str] = []
+    if os.path.isfile(ignore):
+        with open(ignore, encoding='utf-8') as f:
+            entries = [line.strip().strip('/') for line in f]
+    if not any(entry in ('node_modules', '**/node_modules') for entry in entries):
+        raise DeployConfigError(
+            f'{ignore} must list node_modules: the host packages must not reach the image build'
+        )
+
+
+def spa_build_args(spa: SpaConfig) -> list[str]:
+    """The spa sources as the additional build context of the backend image."""
+    if not spa.enabled:
+        return []
+    check_spa_sources(spa)
+    return ['--build-context', f'{SPA_BUILD_CONTEXT}={spa.path}']
+
+
 def nextjs_fingerprint_build_args() -> dict[str, str]:
     """Build args of the Next.js image besides the release, which changes every deploy."""
     return {'PROJECT_NAME': project_env.project_name, 'SENTRY_ORG': project_env.sentry_org}
@@ -240,7 +265,7 @@ def build_images():
         build_image("fastapi", FASTAPI_PROD_DOCKERFILE, FASTAPI_BUILD_CONTEXT)
     if config.go.enabled:
         write_go_dockerfiles(config)
-        build_image("go", GO_PROD_DOCKERFILE, GO_DIR)
+        build_image("go", GO_PROD_DOCKERFILE, GO_DIR, spa_build_args(config.spa) if config.spa.backend == 'go' else [])
     if config.nextjs.enabled:
         build_nextjs_image()
     build_proxy_image()

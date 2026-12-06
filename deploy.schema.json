@@ -137,7 +137,7 @@
     },
     "nextjs": {
       "type": "object",
-      "description": "Next.js frontend in nextjs_frontend/ (enabled when present); serves all paths not routed to a backend",
+      "description": "Next.js frontend in nextjs_frontend/ (enabled when present); serves all paths not routed to a backend; excludes spa",
       "properties": {
         "enabled": {
           "type": "boolean"
@@ -151,6 +151,40 @@
           "description": "Backend for server-side requests (BACKEND_INTERNAL_URL); required when several backends are enabled"
         }
       }
+    },
+    "spa": {
+      "type": "object",
+      "description": "Client-side web app (Vite, …) in spa.dir: a Node dev server (npm run dev) in its own container in dev; in production no service of its own — npm run build runs inside the backend image build and the backend serves the files. Excludes nextjs.",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "backend": {
+          "enum": [
+            "go"
+          ],
+          "description": "Backend whose production image embeds the build (default: the only one)"
+        },
+        "dir": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$",
+          "description": "Directory of the client (package.json, package-lock.json, .dockerignore with node_modules), default web_frontend"
+        },
+        "build_output": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*$",
+          "description": "Directory inside the backend that receives the build before the backend is built, e.g. internal/web/dist (//go:embed)"
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 1024,
+          "maximum": 65535,
+          "description": "Port of npm run dev in the dev container, default 5173"
+        }
+      },
+      "required": [
+        "build_output"
+      ]
     },
     "default_backend": {
       "enum": [

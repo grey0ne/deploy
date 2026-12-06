@@ -1,0 +1,8 @@
+FROM node:26.13.0-alpine
+
+WORKDIR /app
+
+# node_modules is a volume of the container (Linux binaries, separate from the host's): the
+# dependencies are installed on every start, which is quick when nothing changed.
+# The dev server must listen on $HOST:$PORT and use $PUBLIC_DOMAIN for its HMR WebSocket (wss, 443).
+CMD ["sh", "-c", "npm install --no-audit --no-fund && exec npm run dev"]

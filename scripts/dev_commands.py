@@ -62,7 +62,7 @@ def up(args: list[str]) -> None:
 def rebuild(_args: list[str]) -> None:
     config = get_deploy_config()
     run(dev_compose('down'))
-    run(dev_compose('build', *config.components))
+    run(dev_compose('build', *config.dev_components))
     if config.nextjs.enabled:
         run(dev_compose('run', '--rm', '-i', 'nextjs', 'sh', '-c', 'rm -rf node_modules package-lock.json && npm install'))
     run(dev_compose('up', '-d'))
@@ -162,7 +162,7 @@ def tmux(_args: list[str]) -> None:
     run(['tmux', 'new-window', '-t', window, '-n', 'Server'])
     run(['tmux', 'kill-window', '-t', f'{session}:0'])
     run(['tmux', 'send-keys', '-t', window, 'pc proxy logs proxy -f', 'C-m'])
-    for component in get_deploy_config().components:
+    for component in get_deploy_config().dev_components:
         run(['tmux', 'split-window', '-v', '-t', window])
         run(['tmux', 'send-keys', '-t', window, f'pc logs {component} -f', 'C-m'])
     run(['tmux', 'select-layout', '-t', window, 'tiled'])

@@ -1,8 +1,9 @@
-"""deploy.json: independent components (django, fastapi, go, nextjs) and optional services.
+"""deploy.json: independent components (django, fastapi, go, nextjs, spa) and optional services.
 
 Components are enabled by their section being present (unless ``"enabled": false``). Code
 lives in fixed directories next to deploy/: django_backend/, fastapi_backend/ (default for
-``fastapi.packages``), go_backend/, nextjs_frontend/.
+``fastapi.packages``), go_backend/, nextjs_frontend/; the spa client in ``spa.dir``
+(web_frontend/ by default).
 """
 import json
 import os
@@ -29,6 +30,10 @@ DEFAULT_FASTAPI_PATHS = ('api', 'ws', 'health', 'docs', 'openapi.json')
 DEFAULT_FASTAPI_PACKAGES = ('fastapi_backend',)
 DEFAULT_GO_PATHS = ('api', 'health')
 DEFAULT_GO_MAIN = './cmd/server'
+DEFAULT_SPA_DIR = 'web_frontend'
+DEFAULT_SPA_PORT = 5173
+# Backends that can embed the spa build into their production image
+SPA_BACKENDS: tuple[BackendName, ...] = ('go',)
 # Python of the Django images (python:<version>-slim); a project may pin another one in deploy.json
 DEFAULT_DJANGO_PYTHON = '3.15.2'
 # max_body_size of the application sites in the proxy: the largest request body (file uploads)
@@ -121,12 +126,34 @@ class NextjsConfig:
     backend: BackendName | None = None
 
 
+@dataclass(frozen=True)
+class SpaConfig:
+    """A client-side web app (Vite, …): a Node dev server in its own container in dev; in
+    production no service of its own: `npm run build` runs inside the backend's image build and
+    the backend serves the files."""
+    enabled: bool = False
+    # Backend whose production image embeds the build.
+    backend: BackendName | None = None
+    # Directory of the client (package.json), relative to the project root.
+    dir: str = DEFAULT_SPA_DIR
+    # Where the build goes inside the backend directory before the backend is built, e.g.
+    # "internal/web/dist" for a Go //go:embed.
+    build_output: str = ''
+    # Port of `npm run dev` in the dev container.
+    port: int = DEFAULT_SPA_PORT
+
+    @property
+    def path(self) -> str:
+        return os.path.join(PROJECT_DIR, self.dir)
+
+
 @dataclass
 class DeployConfig:
     django: DjangoConfig = field(default_factory=DjangoConfig)
     fastapi: FastapiConfig = field(default_factory=FastapiConfig)
     go: GoConfig = field(default_factory=GoConfig)
     nextjs: NextjsConfig = field(default_factory=NextjsConfig)
+    spa: SpaConfig = field(default_factory=SpaConfig)
     # Receives all traffic not matched by backend paths when Next.js is disabled
     # (and all traffic of extra domains).
     default_backend: BackendName | None = None
@@ -159,8 +186,13 @@ class DeployConfig:
 
     @property
     def components(self) -> tuple[str, ...]:
-        """Enabled application services, as named in the dev compose file."""
+        """Enabled application services with a production image, as named in the compose files."""
         return self.backends + (('nextjs',) if self.nextjs.enabled else ())
+
+    @property
+    def dev_components(self) -> tuple[str, ...]:
+        """Application services of the dev compose file: the spa dev server runs only in dev."""
+        return self.components + (('spa',) if self.spa.enabled else ())
 
     def is_enabled(self, service: str) -> bool:
         return {
@@ -360,6 +392,38 @@ def _parse_go(data: dict) -> GoConfig:
     )
 
 
+def _parse_spa(data: dict, backends: tuple[BackendName, ...]) -> SpaConfig:
+    section = _section(data, 'spa')
+    if section is None:
+        return SpaConfig()
+    embedding = tuple(b for b in backends if b in SPA_BACKENDS)
+    backend = section.get('backend')
+    if backend is None and len(embedding) == 1:
+        backend = embedding[0]
+    if backend not in embedding:
+        raise DeployConfigError(
+            'deploy.json "spa.backend" must be an enabled backend that embeds the build '
+            f'({", ".join(SPA_BACKENDS)}), got: {backend!r}'
+        )
+    directory = section.get('dir', DEFAULT_SPA_DIR)
+    if not isinstance(directory, str) or not _PACKAGE_RE.match(directory) or any(
+        part in ('.', '..') for part in directory.split('/')
+    ):
+        raise DeployConfigError(f'deploy.json field "spa.dir" must be a directory of the project, got: {directory!r}')
+    build_output = section.get('build_output')
+    if not isinstance(build_output, str) or not _PACKAGE_RE.match(build_output) or any(
+        part in ('.', '..') for part in build_output.split('/')
+    ):
+        raise DeployConfigError(
+            'deploy.json field "spa.build_output" is required: the directory inside the backend that receives '
+            f'the build, e.g. "internal/web/dist", got: {build_output!r}'
+        )
+    port = section.get('port', DEFAULT_SPA_PORT)
+    if isinstance(port, bool) or not isinstance(port, int) or not 1024 <= port <= 65535:
+        raise DeployConfigError(f'deploy.json field "spa.port" must be a port from 1024 to 65535, got: {port!r}')
+    return SpaConfig(enabled=True, backend=backend, dir=directory, build_output=build_output, port=port)
+
+
 def _parse_backend_name(value, field_name: str, backends: tuple[BackendName, ...]) -> BackendName | None:
     if value is None:
         return None
@@ -408,6 +472,8 @@ def _validate_components(config: DeployConfig) -> None:
                 f'deploy.json "default_backend" is required when several backends are enabled ({enabled}) '
                 '(it serves extra domains and, without nextjs, unmatched paths)'
             )
+    if config.spa.enabled and config.nextjs.enabled:
+        raise DeployConfigError('deploy.json "spa" and "nextjs" both serve the pages: enable one of them')
     if (config.celery_enabled) and not config.django.enabled:
         raise DeployConfigError('deploy.json "services.celery" requires the "django" component')
 
@@ -476,6 +542,8 @@ def load_deploy_config() -> DeployConfig:
             backend = backends[0]
         nextjs = NextjsConfig(enabled=True, backend=backend)
 
+    spa = _parse_spa(data, backends)
+
     default_backend = _parse_backend_name(data.get('default_backend'), 'default_backend', backends)
     if default_backend is None and len(backends) == 1:
         default_backend = backends[0]
@@ -486,6 +554,7 @@ def load_deploy_config() -> DeployConfig:
         fastapi=fastapi,
         go=go,
         nextjs=nextjs,
+        spa=spa,
         default_backend=default_backend,
         celery_enabled=_service_enabled(data, 'celery', DEFAULT_SERVICES['celery']),
         centrifugo_enabled=_service_enabled(data, 'centrifugo', DEFAULT_SERVICES['centrifugo']),
