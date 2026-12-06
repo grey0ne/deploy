@@ -149,7 +149,7 @@ Django + FastAPI + Next.js:
 | Field | Meaning |
 |---|---|
 | `app` (required) | uvicorn import string, e.g. `main:app`. |
-| `packages` | Directories with a `pyproject.toml`, installed in this order; default `["fastapi_backend"]`. Dev: `pip install -e "<pkg>[dev]"`, mounted into the container (so `dc test` finds tools from the `dev` extra); prod: `pip install <pkg>`. |
+| `packages` | Directories with a `pyproject.toml`, installed in this order; default `["fastapi_backend"]`. Their third-party `[project] dependencies` (plus the `dev` extra in dev) are written to `compose/generated/fastapi-requirements.{dev,prod}.txt` and installed in a layer before the sources are copied, so a code change reuses it and only a dependency change reinstalls; the packages then go in with `--no-deps` (dev: editable, mounted into the container, so `dc test` finds tools from the `dev` extra). The pip cache is a BuildKit cache mount, not part of the image. A package with dynamic dependencies falls back to `pip install <pkg>` with dependencies after copying it. |
 | `app_dir` | Package used as the working directory / import root; defaults to the last package. |
 | `factory` | `app` is an application factory (`uvicorn --factory`). |
 | `paths` | First path segments the proxy routes to FastAPI (streamed responses, WebSocket upgrade); default `api`, `ws`, `health`, `docs`, `openapi.json`. |
