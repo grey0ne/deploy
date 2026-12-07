@@ -200,6 +200,22 @@
       "default": "50000k",
       "description": "The largest request body of the application sites in the proxy, e.g. file uploads (k, m, g are powers of 1024)"
     },
+    "database": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "connection_limit": {
+          "type": "integer",
+          "minimum": -1,
+          "not": {
+            "const": 0
+          },
+          "default": 10,
+          "description": "Connections the project's database role may hold in the shared production cluster (CONNECTION LIMIT, set by `dc dbuser`); -1: no limit"
+        }
+      },
+      "description": "The production database (the shared managed cluster)"
+    },
     "services": {
       "type": "object",
       "properties": {

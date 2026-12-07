@@ -38,6 +38,8 @@ SPA_BACKENDS: tuple[BackendName, ...] = ('go',)
 DEFAULT_DJANGO_PYTHON = '3.15.2'
 # max_body_size of the application sites in the proxy: the largest request body (file uploads)
 DEFAULT_MAX_BODY_SIZE = '50000k'
+# Per project role; the pools of the apps stay well below it (django_utils: 3 per process).
+DEFAULT_DATABASE_CONNECTION_LIMIT = 10
 
 MIGRATION_HINT = 'See "Migrating to components" in deploy/README.md.'
 
@@ -162,6 +164,9 @@ class DeployConfig:
     postgres_enabled: bool = True
     minio_enabled: bool = True
     max_body_size: str = DEFAULT_MAX_BODY_SIZE
+    # Connections the project's role may hold in the shared production cluster (CONNECTION LIMIT,
+    # set by `dc dbuser`; -1: no limit), so one project cannot take every slot of its neighbours.
+    database_connection_limit: int = DEFAULT_DATABASE_CONNECTION_LIMIT
 
     @property
     def backends(self) -> tuple[BackendName, ...]:
@@ -444,6 +449,19 @@ def _parse_max_body_size(data: dict) -> str:
     return value
 
 
+def _parse_database(data: dict) -> int:
+    """``database.connection_limit``: a positive number, or -1 for no limit."""
+    section = data.get('database', {})
+    if not isinstance(section, dict):
+        raise DeployConfigError('deploy.json field "database" must be an object')
+    value = section.get('connection_limit', DEFAULT_DATABASE_CONNECTION_LIMIT)
+    if isinstance(value, bool) or not isinstance(value, int) or (value < 1 and value != -1):
+        raise DeployConfigError(
+            f'deploy.json field "database.connection_limit" must be a positive integer or -1, got: {value!r}'
+        )
+    return value
+
+
 def _validate_components(config: DeployConfig) -> None:
     backends = config.backends
     if not backends and not config.nextjs.enabled:
@@ -561,6 +579,7 @@ def load_deploy_config() -> DeployConfig:
         postgres_enabled=_dev_enabled(data, 'postgres', django.enabled),
         minio_enabled=_dev_enabled(data, 'minio', django.enabled),
         max_body_size=_parse_max_body_size(data),
+        database_connection_limit=_parse_database(data),
     )
     config = _apply_compose_profiles_fallback(config)
     _validate_components(config)

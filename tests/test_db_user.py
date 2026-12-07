@@ -52,6 +52,13 @@ class SqlTest(unittest.TestCase):
         self.assertIn('REVOKE ALL ON DATABASE "demo" FROM PUBLIC;', sql)
         self.assertIn('\\connect "demo"', sql)
 
+    def test_connection_limit(self) -> None:
+        self.assertIn('NOCREATEROLE CONNECTION LIMIT 10 PASSWORD', db_user.access_sql('demo', 'demo', 'v', 10))
+        self.assertIn('CONNECTION LIMIT -1 PASSWORD', db_user.access_sql('demo', 'demo', 'v'))
+        for limit in (0, -2, '5; DROP', True):
+            with self.subTest(limit=limit), self.assertRaises(DatabaseUserError):
+                db_user.access_sql('demo', 'demo', 'v', limit)  # type: ignore[arg-type]
+
     def test_rejects_unsafe_names_and_the_admin(self) -> None:
         for role, database in (('demo"; DROP', 'demo'), ('demo', "x'y"), ('Demo', 'demo'), ('doadmin', 'demo')):
             with self.subTest(role=role, database=database), self.assertRaises(DatabaseUserError):
@@ -121,6 +128,9 @@ class SetupTest(unittest.TestCase):
         mock.patch.object(do_utils, 'get_or_create_pg_database').start()
         mock.patch.dict(os.environ, {'DATABASE_PASSWORD': password}).start()
         mock.patch('builtins.print').start()
+        from scripts import deploy_config
+        mock.patch.object(deploy_config, 'get_deploy_config',
+                          return_value=deploy_config.DeployConfig(database_connection_limit=7)).start()
         self.addCleanup(mock.patch.stopall)
         db_user.setup_database_user('root@1.1.1.1', self.CLUSTER)
         return ensure, save
@@ -129,6 +139,7 @@ class SetupTest(unittest.TestCase):
         ensure, save = self.setup_user('doadmin', 'admin-pw')
         role, password = ensure.call_args.args[2], ensure.call_args.args[4]
         self.assertEqual(role, 'demo')
+        self.assertEqual(ensure.call_args.kwargs['connection_limit'], 7)
         self.assertNotEqual(password, 'admin-pw')
         save.assert_any_call('DATABASE_USER', 'demo', create=True)
         save.assert_any_call('DATABASE_PASSWORD', password, create=True)

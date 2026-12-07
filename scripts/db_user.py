@@ -8,7 +8,9 @@ API on every run and never stored in env.prod:
   Postgres 16 makes the admin able to manage it, and gets a new random password;
 - the role becomes the owner of ``DATABASE_NAME`` and of every object the admin owns in it
   (a project that used the admin user keeps its tables, now owned by its own role);
-- other roles of the cluster lose the default CONNECT privilege on the database.
+- other roles of the cluster lose the default CONNECT privilege on the database;
+- the role gets a CONNECTION LIMIT (deploy.json ``database.connection_limit``): the cluster's
+  connection slots are shared by every project.
 
 The SQL runs in a postgres container on the server (the cluster firewall admits only the
 droplets), with the secrets on stdin: neither the admin password nor the new password is on a
@@ -69,8 +71,10 @@ def literal(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
 
 
-def access_sql(role: str, database: str, password_verifier: str) -> str:
+def access_sql(role: str, database: str, password_verifier: str, connection_limit: int = -1) -> str:
     """psql script run as the cluster admin, connected to its maintenance database. Idempotent."""
+    if isinstance(connection_limit, bool) or not isinstance(connection_limit, int) or (connection_limit < 1 and connection_limit != -1):
+        raise DatabaseUserError(f'invalid connection limit {connection_limit!r}')
     check_identifier('Database user', role)
     check_identifier('Database', database)
     if role == ADMIN_USER:
@@ -134,14 +138,15 @@ SET client_min_messages = warning;
 SELECT format('CREATE ROLE %I LOGIN', {literal(role)})
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = {literal(role)}) \\gexec
 -- SUPERUSER / REPLICATION are off by default and only a superuser may name them; doadmin is not one.
-ALTER ROLE {r} WITH LOGIN NOCREATEDB NOCREATEROLE PASSWORD {literal(password_verifier)};
+ALTER ROLE {r} WITH LOGIN NOCREATEDB NOCREATEROLE CONNECTION LIMIT {connection_limit} PASSWORD {literal(password_verifier)};
 -- The admin keeps access to the project database through membership in its owner.
 GRANT {r} TO CURRENT_USER WITH INHERIT TRUE, SET TRUE;
 ALTER DATABASE {d} OWNER TO {r};
 REVOKE ALL ON DATABASE {d} FROM PUBLIC;
 \\connect {d}
 {transfer}
-SELECT 'database ' || current_database() || ' is owned by ' || pg_get_userbyid(datdba) AS result
+SELECT 'database ' || current_database() || ' is owned by ' || pg_get_userbyid(datdba)
+    || ' (connection limit ' || (SELECT rolconnlimit FROM pg_roles WHERE rolname = {literal(role)}) || ')' AS result
 FROM pg_database WHERE datname = current_database();
 """
 
@@ -163,6 +168,7 @@ def ensure_database_user(
     database: str,
     password: str,
     *,
+    connection_limit: int = -1,
     attempts: int = CONNECT_ATTEMPTS,
 ) -> None:
     """Run the access script on the server as the admin from the cluster's ``connection`` (API)."""
@@ -180,7 +186,7 @@ def ensure_database_user(
     command = remote_psql_command(
         connection['host'], connection['port'], admin_user, connection.get('database') or 'defaultdb'
     )
-    script = admin_password + '\n' + access_sql(role, database, scram_sha256(password))
+    script = admin_password + '\n' + access_sql(role, database, scram_sha256(password), connection_limit)
     for attempt in range(1, attempts + 1):
         result = subprocess.run(['ssh', ssh_target, command], input=script, text=True, capture_output=True)
         if result.returncode == 0:
@@ -222,6 +228,7 @@ def setup_database_user(ssh_target: str | None = None, cluster: dict | None = No
     import os
 
     from scripts.constants import project_env
+    from scripts.deploy_config import get_deploy_config
     from scripts.do_utils import get_existing_pg_cluster, get_or_create_pg_database
     from scripts.helpers import save_env_option
 
@@ -241,7 +248,11 @@ def setup_database_user(ssh_target: str | None = None, cluster: dict | None = No
         print_status(f'Moving {database} from the cluster admin {admin_user} to its own user {role}')
     else:
         print_status(f'Database user {role} owns {database}')
-    ensure_database_user(ssh_target or f'root@{project_env.project_domain}', connection, role, database, password)
+    limit = get_deploy_config().database_connection_limit
+    ensure_database_user(
+        ssh_target or f'root@{project_env.project_domain}', connection, role, database, password,
+        connection_limit=limit,
+    )
     # Written only after the database accepted them, so env.prod never holds credentials that do not work.
     for key, value in (
         ('DATABASE_NAME', database),
