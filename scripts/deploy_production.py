@@ -142,7 +142,7 @@ def deploy_production():
 
     run_backend_migrations(config)
 
-    update_swarm(f'{project_env.prod_app_path}/prod.yml', project_env.project_name)
+    update_swarm(f'{project_env.prod_app_path}/prod.yml', project_env.project_name, f'{get_docker_image_prefix()}-')
 
     update_prod_proxy()
     check_prod_https()

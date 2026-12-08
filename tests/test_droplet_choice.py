@@ -102,7 +102,8 @@ class InitInfraTest(unittest.TestCase):
     """The DigitalOcean calls of init_do_infra after the choice (all mocked)."""
 
     def run_init(self, choice: Choice, fingerprint: str = 'aa:bb', db_error: Exception | None = None,
-                 scripts: list[str] | None = None, scripts_error: Exception | None = None) -> dict[str, mock.Mock]:
+                 scripts: list[str] | None = None, scripts_error: Exception | None = None,
+                 logs_error: Exception | None = None) -> dict[str, mock.Mock]:
         env = mock.patch.multiple(
             do_init.project_env, do_token='token', do_ssh_fingerprint=fingerprint,
         )
@@ -115,6 +116,8 @@ class InitInfraTest(unittest.TestCase):
                 'setup_database_user', 'add_pg_firewall_rule', '_resolve',
                 # never the project's real infrascripts/ over ssh
                 'find_scripts', 'run_infra_scripts', 'project_script_env',
+                # nor the server's log settings or the Grey ID API
+                'setup_log_rotation', 'ensure_project_client',
             )
         }
         self.addCleanup(mock.patch.stopall)
@@ -125,6 +128,8 @@ class InitInfraTest(unittest.TestCase):
         mocks['get_or_create_droplet'].return_value = droplet(choice.name, '3.3.3.3', 3)
         mocks['get_or_create_pg_cluster'].return_value = cluster
         mocks['setup_database_user'].side_effect = db_error
+        mocks['setup_log_rotation'].side_effect = logs_error
+        mocks['setup_log_rotation'].return_value = []
         mocks['find_scripts'].return_value = scripts or []
         mocks['project_script_env'].return_value = {'PROJECT_NAME': 'demo'}
         mocks['run_infra_scripts'].side_effect = scripts_error
@@ -166,6 +171,15 @@ class InitInfraTest(unittest.TestCase):
     def test_infra_scripts_run_on_the_droplet(self) -> None:
         mocks = self.run_init(Choice(DROPLETS[0], 'web'), scripts=['/p/infrascripts/10.sh'])
         mocks['run_infra_scripts'].assert_called_once_with('root@1.1.1.1', {'PROJECT_NAME': 'demo'})
+
+    def test_log_rotation_and_greyid_client_after_the_rest(self) -> None:
+        mocks = self.run_init(Choice(DROPLETS[0], 'web'))
+        mocks['setup_log_rotation'].assert_called_once_with('root@1.1.1.1')
+        mocks['ensure_project_client'].assert_called_once_with()
+
+    def test_log_rotation_failure_does_not_stop_initinfra(self) -> None:
+        mocks = self.run_init(Choice(DROPLETS[0], 'web'), logs_error=do_init.ServerLogsError('no python3'))
+        mocks['ensure_project_client'].assert_called_once_with()
 
     def test_infra_script_failure_is_reported(self) -> None:
         self.run_init(Choice(None, 'demo-app'), scripts=['/p/infrascripts/10.sh'],

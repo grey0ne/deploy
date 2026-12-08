@@ -124,7 +124,7 @@ COMMANDS: tuple[Command, ...] = (
             f'{OPS}:production_setup', group='Production', env='prod', takes_args=False),
     command('deploybalancer setup_balancer', 'Build and (re)start the production proxy', f'{OPS}:setup_balancer',
             group='Production', env='prod', takes_args=False),
-    command('initinfra', 'DigitalOcean DNS, database and firewall, project infrascripts, the Grey ID client; asks for the droplet (existing or new)', 'scripts.do_init:init_do_infra',
+    command('initinfra', 'DigitalOcean DNS, database and firewall, project infrascripts, log rotation, the Grey ID client; asks for the droplet (existing or new)', 'scripts.do_init:init_do_infra',
             group='Production', env='prod', takes_args=False, creates_prod_env=True),
     command('infrascripts', 'Run the shell scripts of infrascripts/*.sh as root on the production server '
             '(also run by initinfra)', 'scripts.infra_scripts:infrascripts', group='Production', env='prod',
@@ -136,6 +136,9 @@ COMMANDS: tuple[Command, ...] = (
             'when env.prod has no GREYID_CLIENT_SECRET; writes GREYID_CLIENT_ID/SECRET into env.prod (also run by initinfra)',
             'scripts.greyid_client:greyidclient', group='Production', env='prod', takes_args=False,
             creates_prod_env=True),
+    command('logrotation', 'Log size limits of the production server: journald, logrotate (btmp, wtmp), Docker '
+            'defaults; idempotent, restarts nothing but journald (also run by initinfra)',
+            'scripts.server_logs:logrotation', group='Production', env='prod', takes_args=False),
     command('djangoprod', 'manage.py in the production Django image: dc djangoprod <args>', f'{PROD}:djangoprod',
             group='Production', env='prod', requires='django'),
     command('fastapiprod', 'A command in the production FastAPI image: dc fastapiprod <command>',

@@ -12,6 +12,7 @@ from scripts.db_user import DatabaseUserError, setup_database_user
 from scripts.infra_scripts import InfraScriptError, find_scripts, project_script_env, run_infra_scripts
 from scripts.droplet_choice import NewDroplet, choose_droplet
 from scripts.greyid_client import GreyIDClientError, ensure_project_client
+from scripts.server_logs import ServerLogsError, setup_log_rotation
 from scripts.constants import (
     project_env, STATUS_CHECK_INTERVAL
 )
@@ -85,6 +86,13 @@ def init_do_infra():
         except InfraScriptError as e:
             print(f"Infra scripts stopped: {e}")
             print("After fixing it run `pc infrascripts`")
+    # Log size limits of the (shared) server: idempotent, restarts nothing but journald
+    try:
+        for line in setup_log_rotation(f'root@{public_address}'):
+            print(f"Log rotation: {line}")
+    except ServerLogsError as e:
+        print(f"Log rotation not set up: {e}")
+        print("After fixing it run `pc logrotation`")
     # The OAuth client at Grey ID (projects that sign in with it and have no secret yet)
     try:
         print(ensure_project_client().message)

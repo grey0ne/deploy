@@ -201,7 +201,8 @@ reported (create the record at its DNS provider). It writes `DO_DROPLET_NAME` in
 message: run `pc dbuser` after `pc initprod`. Last it runs the project's `infrascripts/*.sh`
 (if any) as root on the droplet, like `pc infrascripts`: server preparation that only this project
 needs, e.g. a mail server takes port 25 from the host's MTA. They must be idempotent and leave the
-other projects of the shared server alone. Then, for a project that signs in with Grey ID (a
+other projects of the shared server alone. Then it sets the server's log size limits like
+`pc logrotation` (idempotent; Docker is never restarted). Then, for a project that signs in with Grey ID (a
 `GREYID_CLIENT_ID` line in `env.prod`, as in the projects' `env.prod.example`) and has no
 `GREYID_CLIENT_SECRET` yet, it creates the client `<name>` at Grey ID like `pc greyidclient`
 (redirect URIs: `https://<domain>` + deploy.json `greyid.redirect_paths`, default

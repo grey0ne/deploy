@@ -73,8 +73,9 @@ def get_image_hash(image_name: str) -> str:
 
 STACK_DEPLOY_TIMEOUT = 300
 
-def update_swarm(compose_file: str, stack_name: str, prune: bool = False):
-    """prune: remove the services of the stack that are no longer in the compose file."""
+def update_swarm(compose_file: str, stack_name: str, image_prefix: str, prune: bool = False):
+    """prune: remove the services of the stack that are no longer in the compose file.
+    image_prefix: the stack's image repositories, cleaned up after a converged update (cleanup.py)."""
     print_status(f"Updating {stack_name} swarm")
     snapshot = swarm_progress.snapshot_script(stack_name)
     before = swarm_progress.parse_snapshot(remote_command_output(snapshot))
@@ -93,8 +94,10 @@ def update_swarm(compose_file: str, stack_name: str, prune: bool = False):
             timeout 10 docker service logs --tail 20 $SERVICE
         done
         """])
-    print_status("Prune images")
-    run_remote_commands(['docker image prune -f',])
+    if not converged:
+        return  # the old containers stay for the investigation
+    from scripts.cleanup import cleanup_script
+    print_status(remote_command_output(cleanup_script(stack_name, image_prefix)).strip())
 
 def plan_proxy_image() -> proxy_image.ProxyPlan:
     """Whether the balancer image of PROXY_VERSION must be built and pushed (proxy_image.py);
@@ -151,7 +154,7 @@ def start_balancer():
         "rm -f /etc/cron.daily/certbot_renew.sh",
     ], check=True)
     copy_to_remote(f'{GENERATED_DIR}/prod_balancer.yml', f'{PROD_BALANCER_DIR}/compose.yml')
-    update_swarm(f'{PROD_BALANCER_DIR}/compose.yml', 'balancer', prune=True)
+    update_swarm(f'{PROD_BALANCER_DIR}/compose.yml', 'balancer', prod_proxy_image().rsplit(':', 1)[0], prune=True)
 
 
 def setup_balancer():

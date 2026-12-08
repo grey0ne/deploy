@@ -1,3 +1,4 @@
+import copy
 import os
 
 from scripts.constants import (
@@ -433,6 +434,17 @@ def build_dev_compose(config: DeployConfig) -> dict:
     }
 
 
+# Rotation of the containers' logs (json-file): without it Docker keeps every line forever.
+# Set per service so it applies on the next deploy, without restarting the shared Docker daemon.
+PROD_LOGGING = {'driver': 'json-file', 'options': {'max-size': '50m', 'max-file': '3'}}
+
+
+def with_prod_logging(services: dict) -> dict:
+    for service in services.values():
+        service.setdefault('logging', copy.deepcopy(PROD_LOGGING))
+    return services
+
+
 def build_prod_compose(
     config: DeployConfig,
     django_image: str = '',
@@ -458,7 +470,7 @@ def build_prod_compose(
         services.update(prod_redis_service())
 
     return {
-        'services': services,
+        'services': with_prod_logging(services),
         'networks': {
             'prodnet': {'name': 'prodnet', 'external': True},
         },
@@ -504,7 +516,8 @@ def prod_proxy_image() -> str:
 
 
 def build_prod_balancer_compose() -> dict:
-    return {
+    # Logging applies when the balancer is redeployed (a new PROXY_VERSION), never on its own.
+    compose = {
         'services': {
             'proxy': {
                 'image': prod_proxy_image(),
@@ -525,3 +538,5 @@ def build_prod_balancer_compose() -> dict:
             'prodnet': {'name': 'prodnet', 'external': True},
         },
     }
+    with_prod_logging(compose['services'])
+    return compose
