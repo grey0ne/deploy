@@ -355,6 +355,7 @@ project's README and CLAUDE.md.
 - [ ] Site opens on `https://<domain>`, static loads from `static.<domain>`, a test error reaches Sentry
 - [ ] `LOGGING` sends request errors to the console (`pc logsprod django` shows tracebacks)
 - [ ] Project CLAUDE.md / README describe the project specific parts
+- [ ] Project CLAUDE.md contains the "Conventions of the host projects" of this repo's `CLAUDE.md` (e.g. JavaScript is always enabled)
 
 ## FastAPI projects
 

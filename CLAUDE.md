@@ -25,6 +25,12 @@ Scripts resolve paths relative to this layout and must be run from the project r
 
 Creating a new project (skeleton, dev, production infrastructure, Sentry, first deploy): follow `NEW_PROJECT.md`.
 
+## Conventions of the host projects
+
+Rules for the code of every project built on this module (copy them into the project's own `CLAUDE.md`, which is what an agent working in the project reads):
+
+- JavaScript is always enabled in the browser. Pages may depend on it (htmx, form auto-submit, client-side widgets); never add `<noscript>` fallbacks or keep extra controls (submit buttons, links) only for visitors without JS.
+
 ## Contents
 
 - `dc` — main CLI: a `python3.15` script (macOS system `python3` is too old) that calls `scripts/cli.py`. Every command is one `Command` in `cli.COMMANDS` with its handler (`module:function`), the environment it loads (`dev`: env.base + env.dev, `prod`: optional `~/environment/env.deploy` + env.base + env.prod, each + optional `.env`; `None`), whether it uses the dev compose files (regenerated first — production commands never do) and a required component. Unknown args fall through to `docker compose` with the generated dev compose file. Add a command there, never in shell scripts.
