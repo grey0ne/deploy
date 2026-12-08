@@ -257,6 +257,29 @@
           }
         }
       }
+    },
+    "greyid": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Whether `dc greyidclient` / initinfra register the project's OAuth client at Grey ID; default: when environment/env.prod has a GREYID_CLIENT_ID line"
+        },
+        "redirect_paths": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "^/(?!/)[^#]*$"
+          },
+          "default": [
+            "/complete/greyid/"
+          ],
+          "description": "Paths of the redirect URIs of the production client on PROJECT_DOMAIN (e.g. /auth/greyid/callback)"
+        }
+      },
+      "description": "The project's OAuth client at Grey ID (https://id.grey.one), created by `dc greyidclient` (also run by initinfra)"
     }
   },
   "additionalProperties": false

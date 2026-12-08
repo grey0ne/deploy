@@ -12,6 +12,7 @@ from scripts.helpers import save_env_option
 from scripts.db_user import DatabaseUserError, setup_database_user
 from scripts.infra_scripts import InfraScriptError, find_scripts, project_script_env, run_infra_scripts
 from scripts.droplet_choice import NewDroplet, choose_droplet
+from scripts.greyid_client import GreyIDClientError, ensure_project_client
 from scripts.constants import (
     project_env, STATUS_CHECK_INTERVAL
 )
@@ -85,3 +86,9 @@ def init_do_infra():
         except InfraScriptError as e:
             print(f"Infra scripts stopped: {e}")
             print("After fixing it run `pc infrascripts`")
+    # The OAuth client at Grey ID (projects that sign in with it and have no secret yet)
+    try:
+        print(ensure_project_client().message)
+    except GreyIDClientError as e:
+        print(f"Grey ID client not set up: {e}")
+        print("After fixing it run `pc greyidclient`")

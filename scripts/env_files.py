@@ -4,8 +4,9 @@ dev:  environment/env.base, environment/env.dev, .env (optional)
 prod: ~/environment/env.deploy (optional), environment/env.base, environment/env.prod, .env (optional)
 
 env.deploy holds the credentials of the deploy machine shared by every project (DEPLOY_KEYS:
-registry, Sentry release token, DigitalOcean token). It is outside the project and never copied to
-the server, while env.prod is the runtime environment of the production containers.
+registry, Sentry release token, DigitalOcean token, Grey ID admin API token). It is outside the
+project and never copied to the server, while env.prod is the runtime environment of the
+production containers.
 
 Later files override earlier ones; variables already set in the shell are overridden too (as
 `source` did). The syntax is the shell subset the files use: comments, blank lines, optional
@@ -23,7 +24,7 @@ from scripts.printing import print_warning
 EnvKind = Literal['dev', 'prod']
 
 # Deploy credentials: read from DEPLOY_ENV_FILE; in env.prod they would reach the containers.
-DEPLOY_KEYS: tuple[str, ...] = ('REGISTRY_USERNAME', 'REGISTRY_PASSWORD', 'SENTRY_RELEASE_TOKEN', 'DO_TOKEN')
+DEPLOY_KEYS: tuple[str, ...] = ('REGISTRY_USERNAME', 'REGISTRY_PASSWORD', 'SENTRY_RELEASE_TOKEN', 'DO_TOKEN', 'GREYID_ADMIN_TOKEN')
 
 _KEY = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*$')
 _REFERENCE = re.compile(r'\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))')

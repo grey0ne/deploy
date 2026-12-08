@@ -63,11 +63,12 @@ REGISTRY_USERNAME=<GitHub user>
 REGISTRY_PASSWORD=<GitHub token with write:packages>
 SENTRY_RELEASE_TOKEN=<Sentry organization token>
 DO_TOKEN=<DigitalOcean API token>
+GREYID_ADMIN_TOKEN=<token of the Grey ID admin API: `pc goprod api-token create deploy` in the greyid project>
 DO_KEY_FINGERPRINT=<SSH key of new droplets>   # optional, not a secret
 ```
 
 The file is optional (`deployprod` stops at the registry check without it). A value in
-`env.prod` overrides it; `REGISTRY_*`, `SENTRY_RELEASE_TOKEN` or `DO_TOKEN` left in `env.prod` are
+`env.prod` overrides it; `REGISTRY_*`, `SENTRY_RELEASE_TOKEN`, `DO_TOKEN` or `GREYID_ADMIN_TOKEN` left in `env.prod` are
 reported on every production command, because env.prod reaches the containers. Moving them:
 `mkdir -p ~/environment && chmod 700 ~/environment`, move the lines from `environment/env.prod`
 into `~/environment/env.deploy`, `chmod 600 ~/environment/env.deploy`.
@@ -230,6 +231,7 @@ Top level:
 |---|---|
 | `default_backend` | Serves extra domains and, without `nextjs`, all paths not routed to the other backends. Required when several backends are enabled. |
 | `database.connection_limit` | Connections the project's database role may hold in the shared production cluster (`CONNECTION LIMIT`, applied by `pc dbuser`); default `10`, `-1` for no limit. Keep the apps' pools well below it (deploys briefly run old and new containers and the migration together). |
+| `greyid` | The project's OAuth client at Grey ID, created by `pc greyidclient` (and `initinfra`): `enabled` (default: when `env.prod` has a `GREYID_CLIENT_ID` line), `redirect_paths` (default `["/complete/greyid/"]`: Django social-auth, money, odaq; e.g. `["/auth/greyid/callback"]`) on `PROJECT_DOMAIN`. |
 | `max_body_size` | The largest request body of the application sites in the proxy (dev and prod), e.g. `"100m"`; default `"50000k"`. A larger request is answered 413 before it reaches the backend. |
 | `services` | Optional production (and dev) services: `celery` (requires `django`), `centrifugo`; `redis` is added when either is enabled. |
 | `dev` | Local-only services: `postgres`, `minio`. Both default to enabled when `django` is enabled, disabled otherwise. |
@@ -297,6 +299,7 @@ Production:
 | `deployprod` | Bump the version, build and push images of enabled components and, when its sources changed, of the proxy (`linux/amd64`), render the Swarm compose, migrate each backend, update the stack, upload the proxy config (validated on the server) and wait until every domain serves a valid certificate. A new `PROXY_VERSION` is rolled out first. |
 | `removeprod [--yes]` | Remove the project runtime from the server: the proxy sites (the domains stop being served), the Swarm stack, `prod.yml` and the env files of `/app/<project>`, the project images. The database, S3, `/app/<project>/backend_data`, the shared balancer and the images in the registry are kept, so `deployprod` brings the project back. Asks for the project name unless `--yes`. |
 | `infrascripts` | Run the project's `infrascripts/*.sh` as root on the production server, in name order, over ssh (`bash -s`, `PROJECT_NAME` and `PROJECT_DOMAIN` exported); the first failure stops. For server preparation only this project needs (e.g. the host MTA off port 25 for a mail server). The server is shared: scripts touch only what the project needs and must be idempotent. Also run by `initinfra` on the chosen droplet. |
+| `greyidclient` | The project's OAuth client at Grey ID: when the project uses Grey ID and `env.prod` has no `GREYID_CLIENT_SECRET`, creates the confidential client `PROJECT_NAME` with the redirect URIs `https://PROJECT_DOMAIN` + `greyid.redirect_paths` through the Grey ID admin API (`GREYID_ADMIN_TOKEN`; `GREYID_API_URL`, default `https://id.grey.one`) and writes `GREYID_CLIENT_ID` / `GREYID_CLIENT_SECRET` into `env.prod` (then `deployprod`). An existing client is never changed: its secret can only be rotated at id.grey.one/admin/. Also run by `initinfra`. |
 | `dbuser` | The project's own database user in the cluster: creates `DATABASE_USER` (default the project name) with a new password, makes it the owner of `DATABASE_NAME` and of its objects, revokes the other roles' access, sets the role's connection limit (`database.connection_limit`), writes `DATABASE_*` into `env.prod` (then `deployprod`). SQL runs on the server as the cluster admin read from the DigitalOcean API. Moves a project off `doadmin`; idempotent. Also run by `initinfra`. |
 | `certprod` | Check that every production domain serves a valid certificate (the proxy issues and renews them). |
 | `initprod`, `deploybalancer` | Set up Docker and the balancer on the server; build and push the proxy image unless the registry already has it from the same sources, (re)start the production proxy. |

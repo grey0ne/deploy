@@ -25,6 +25,7 @@ What is automated and what is not:
 | Dev certificates, `/etc/hosts`, dev proxy config, compose | `pc up` |
 | DNS A record, Postgres database, droplet | DigitalOcean console or `pc initinfra` (careful, see 4.2) |
 | Spaces buckets and their CDN subdomains (`static.`, `media.`) | DigitalOcean console, by hand |
+| Grey ID client (sign-in) | `pc greyidclient`, also run by `pc initinfra` (section 4.2) |
 | Sentry projects | Sentry UI or Sentry MCP (section 5) |
 | Images, migrations, Swarm stack, proxy config and certificates, Sentry release | `pc deployprod` |
 
@@ -200,7 +201,12 @@ reported (create the record at its DNS provider). It writes `DO_DROPLET_NAME` in
 message: run `pc dbuser` after `pc initprod`. Last it runs the project's `infrascripts/*.sh`
 (if any) as root on the droplet, like `pc infrascripts`: server preparation that only this project
 needs, e.g. a mail server takes port 25 from the host's MTA. They must be idempotent and leave the
-other projects of the shared server alone. It is interactive: the user runs it.
+other projects of the shared server alone. Then, for a project that signs in with Grey ID (a
+`GREYID_CLIENT_ID` line in `env.prod`, as in the projects' `env.prod.example`) and has no
+`GREYID_CLIENT_SECRET` yet, it creates the client `<name>` at Grey ID like `pc greyidclient`
+(redirect URIs: `https://<domain>` + deploy.json `greyid.redirect_paths`, default
+`/complete/greyid/`) and writes `GREYID_CLIENT_ID` / `GREYID_CLIENT_SECRET` into `env.prod`; it needs
+`GREYID_ADMIN_TOKEN` in `~/environment/env.deploy`. It is interactive: the user runs it.
 Confirm with the user before running it: it creates paid resources.
 
 A project on a new dedicated server: `initinfra` (droplet, DNS, database), then `initprod`

@@ -149,6 +149,18 @@ class SpaConfig:
         return os.path.join(PROJECT_DIR, self.dir)
 
 
+# The callback of Grey ID sign-in in Django (social-auth), money and odaq; others set their own.
+DEFAULT_GREYID_REDIRECT_PATHS: tuple[str, ...] = ('/complete/greyid/',)
+
+
+@dataclass(frozen=True)
+class GreyIDConfig:
+    # None: the project uses Grey ID when env.prod has a GREYID_CLIENT_ID line.
+    enabled: bool | None = None
+    # Paths of the redirect URIs registered for the production client (on PROJECT_DOMAIN).
+    redirect_paths: tuple[str, ...] = DEFAULT_GREYID_REDIRECT_PATHS
+
+
 @dataclass
 class DeployConfig:
     django: DjangoConfig = field(default_factory=DjangoConfig)
@@ -167,6 +179,8 @@ class DeployConfig:
     # Connections the project's role may hold in the shared production cluster (CONNECTION LIMIT,
     # set by `dc dbuser`; -1: no limit), so one project cannot take every slot of its neighbours.
     database_connection_limit: int = DEFAULT_DATABASE_CONNECTION_LIMIT
+    # The project's OAuth client at Grey ID (`dc greyidclient`, run by initinfra).
+    greyid: GreyIDConfig = field(default_factory=GreyIDConfig)
 
     @property
     def backends(self) -> tuple[BackendName, ...]:
@@ -462,6 +476,26 @@ def _parse_database(data: dict) -> int:
     return value
 
 
+def _parse_greyid(data: dict) -> GreyIDConfig:
+    """``greyid``: ``enabled`` (bool) and ``redirect_paths`` (absolute paths)."""
+    section = data.get('greyid', {})
+    if not isinstance(section, dict):
+        raise DeployConfigError('deploy.json field "greyid" must be an object')
+    unknown = set(section) - {'enabled', 'redirect_paths'}
+    if unknown:
+        raise DeployConfigError(f'deploy.json field "greyid" has unknown keys: {", ".join(sorted(unknown))}')
+    enabled = section.get('enabled')
+    if enabled is not None and not isinstance(enabled, bool):
+        raise DeployConfigError(f'deploy.json field "greyid.enabled" must be true or false, got: {enabled!r}')
+    paths = section.get('redirect_paths', list(DEFAULT_GREYID_REDIRECT_PATHS))
+    if (not isinstance(paths, list) or not paths
+            or not all(isinstance(p, str) and p.startswith('/') and not p.startswith('//') and '#' not in p for p in paths)):
+        raise DeployConfigError(
+            f'deploy.json field "greyid.redirect_paths" must be a non-empty list of paths like "/complete/greyid/", got: {paths!r}'
+        )
+    return GreyIDConfig(enabled=enabled, redirect_paths=tuple(paths))
+
+
 def _validate_components(config: DeployConfig) -> None:
     backends = config.backends
     if not backends and not config.nextjs.enabled:
@@ -580,6 +614,7 @@ def load_deploy_config() -> DeployConfig:
         minio_enabled=_dev_enabled(data, 'minio', django.enabled),
         max_body_size=_parse_max_body_size(data),
         database_connection_limit=_parse_database(data),
+        greyid=_parse_greyid(data),
     )
     config = _apply_compose_profiles_fallback(config)
     _validate_components(config)
