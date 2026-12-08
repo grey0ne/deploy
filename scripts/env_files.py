@@ -15,11 +15,12 @@ expanded. "~" is not expanded here (constants.py expands the path settings).
 """
 import os
 import re
+import shutil
 from collections.abc import Mapping
 from typing import Literal
 
 from scripts.paths import BASE_ENV_FILE, DEPLOY_ENV_FILE, DEV_ENV_FILE, LOCAL_ENV_FILE, PROD_ENV_FILE
-from scripts.printing import print_warning
+from scripts.printing import print_status, print_warning
 
 EnvKind = Literal['dev', 'prod']
 
@@ -115,6 +116,24 @@ def read_environment(kind: EnvKind, base: Mapping[str, str]) -> dict[str, str]:
             _warn_deploy_keys(path, file_values)
         values.update(file_values)
     return values
+
+
+def ensure_prod_env_file() -> bool:
+    """Create a missing env.prod as a copy of env.prod.example (an empty file without one), readable
+    by the owner only: it gets the production secrets. True when the file was created."""
+    if os.path.exists(PROD_ENV_FILE):
+        return False
+    example = PROD_ENV_FILE + '.example'
+    fd = os.open(PROD_ENV_FILE, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, 'wb') as out:
+        if os.path.isfile(example):
+            with open(example, 'rb') as src:
+                shutil.copyfileobj(src, out)
+    if os.path.isfile(example):
+        print_status(f'Created {PROD_ENV_FILE} from {os.path.basename(example)}')
+    else:
+        print_warning(f'Created an empty {PROD_ENV_FILE} (no {os.path.basename(example)} in the project)')
+    return True
 
 
 def load_environment(kind: EnvKind) -> None:

@@ -16,7 +16,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal
 
-from scripts.env_files import EnvFileError, EnvKind, load_environment
+from scripts.env_files import EnvFileError, EnvKind, ensure_prod_env_file, load_environment
 from scripts.errors import EnvConfigError, UsageError
 from scripts.printing import print_error
 
@@ -35,6 +35,8 @@ class Command:
     requires: Component | None = None
     # Plain functions take no arguments; the other handlers get the rest of argv.
     takes_args: bool = True
+    # Writes production settings into env.prod: a missing one is created from env.prod.example first.
+    creates_prod_env: bool = False
 
     @property
     def name(self) -> str:
@@ -51,10 +53,11 @@ def command(
     compose: bool = False,
     requires: Component | None = None,
     takes_args: bool = True,
+    creates_prod_env: bool = False,
 ) -> Command:
     return Command(
         names=tuple(names.split()), description=description, handler=handler, group=group, env=env,
-        compose=compose, requires=requires, takes_args=takes_args,
+        compose=compose, requires=requires, takes_args=takes_args, creates_prod_env=creates_prod_env,
     )
 
 
@@ -122,16 +125,17 @@ COMMANDS: tuple[Command, ...] = (
     command('deploybalancer setup_balancer', 'Build and (re)start the production proxy', f'{OPS}:setup_balancer',
             group='Production', env='prod', takes_args=False),
     command('initinfra', 'DigitalOcean DNS, database and firewall, project infrascripts, the Grey ID client; asks for the droplet (existing or new)', 'scripts.do_init:init_do_infra',
-            group='Production', env='prod', takes_args=False),
+            group='Production', env='prod', takes_args=False, creates_prod_env=True),
     command('infrascripts', 'Run the shell scripts of infrascripts/*.sh as root on the production server '
             '(also run by initinfra)', 'scripts.infra_scripts:infrascripts', group='Production', env='prod',
             takes_args=False),
     command('dbuser', "The project's own database user, owner of DATABASE_NAME (moves a project off the cluster admin); "
             'writes DATABASE_* into env.prod', 'scripts.db_user:dbuser', group='Production', env='prod',
-            takes_args=False),
+            takes_args=False, creates_prod_env=True),
     command('greyidclient', "The project's OAuth client at Grey ID (PROJECT_NAME, redirect URIs from deploy.json greyid) "
             'when env.prod has no GREYID_CLIENT_SECRET; writes GREYID_CLIENT_ID/SECRET into env.prod (also run by initinfra)',
-            'scripts.greyid_client:greyidclient', group='Production', env='prod', takes_args=False),
+            'scripts.greyid_client:greyidclient', group='Production', env='prod', takes_args=False,
+            creates_prod_env=True),
     command('djangoprod', 'manage.py in the production Django image: dc djangoprod <args>', f'{PROD}:djangoprod',
             group='Production', env='prod', requires='django'),
     command('fastapiprod', 'A command in the production FastAPI image: dc fastapiprod <command>',
@@ -174,6 +178,8 @@ def _resolve(handler: str) -> Callable[..., None]:
 
 
 def execute(item: Command, args: list[str]) -> None:
+    if item.creates_prod_env:
+        ensure_prod_env_file()
     if item.env is not None:
         load_environment(item.env)
         from scripts.deploy_config import get_deploy_config

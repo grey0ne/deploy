@@ -115,6 +115,43 @@ class RegistryTest(unittest.TestCase):
                 self.assertFalse(item.compose, item.name)
 
 
+class ProdEnvFileTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.dir = tempfile.mkdtemp()
+        self.prod = os.path.join(self.dir, 'env.prod')
+        patcher = mock.patch.object(env_files, 'PROD_ENV_FILE', self.prod)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_copied_from_example_owner_only(self) -> None:
+        with open(self.prod + '.example', 'w', encoding='utf-8') as f:
+            f.write('GREYID_CLIENT_ID=demo\nGREYID_CLIENT_SECRET=\n')
+        self.assertTrue(env_files.ensure_prod_env_file())
+        with open(self.prod, encoding='utf-8') as f:
+            self.assertEqual(f.read(), 'GREYID_CLIENT_ID=demo\nGREYID_CLIENT_SECRET=\n')
+        self.assertEqual(os.stat(self.prod).st_mode & 0o777, 0o600)
+
+    def test_empty_without_example(self) -> None:
+        self.assertTrue(env_files.ensure_prod_env_file())
+        self.assertEqual(os.path.getsize(self.prod), 0)
+
+    def test_existing_untouched(self) -> None:
+        with open(self.prod, 'w', encoding='utf-8') as f:
+            f.write('SECRET=keep\n')
+        with open(self.prod + '.example', 'w', encoding='utf-8') as f:
+            f.write('SECRET=\n')
+        self.assertFalse(env_files.ensure_prod_env_file())
+        with open(self.prod, encoding='utf-8') as f:
+            self.assertEqual(f.read(), 'SECRET=keep\n')
+
+    def test_commands_that_write_env_prod(self) -> None:
+        creating = {item.name for item in cli.COMMANDS if item.creates_prod_env}
+        self.assertEqual(creating, {'initinfra', 'dbuser', 'greyidclient'})
+        for item in cli.COMMANDS:
+            if item.creates_prod_env:
+                self.assertEqual(item.env, 'prod', item.name)
+
+
 class ExecuteTest(unittest.TestCase):
     def run_command(self, name: str, args: list[str]) -> tuple[mock.Mock, mock.Mock, mock.Mock]:
         handler = mock.Mock()
@@ -127,6 +164,18 @@ class ExecuteTest(unittest.TestCase):
                 mock.patch('scripts.deploy_config.get_deploy_config', return_value=config):
             self.assertEqual(cli.main([name, *args]), 0)
         return load, generate, handler
+
+    def test_initinfra_creates_env_prod_before_loading_it(self) -> None:
+        calls = []
+        with mock.patch.object(cli, 'ensure_prod_env_file', side_effect=lambda: calls.append('ensure')), \
+                mock.patch.object(cli, 'load_environment', side_effect=lambda kind: calls.append(kind)), \
+                mock.patch.object(cli, '_resolve', return_value=mock.Mock()), \
+                mock.patch('scripts.deploy_config.get_deploy_config', return_value=mock.Mock()):
+            self.assertEqual(cli.main(['initinfra']), 0)
+        self.assertEqual(calls, ['ensure', 'prod'])
+        with mock.patch.object(cli, 'ensure_prod_env_file') as ensure:
+            self.run_command('deployprod', [])
+        ensure.assert_not_called()
 
     def test_deployprod_loads_prod_and_does_not_generate_dev_compose(self) -> None:
         load, generate, handler = self.run_command('deployprod', [])
