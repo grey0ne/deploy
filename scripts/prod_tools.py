@@ -12,7 +12,8 @@ from scripts.printing import print_status
 
 
 def _ssh(command: str, *, stdin: IO[str] | None = None, stdout: IO[str] | None = None) -> None:
-    subprocess.run(['ssh', f'root@{project_env.project_domain}', command], check=True, stdin=stdin, stdout=stdout)
+    from scripts.server import ssh_command
+    subprocess.run([*ssh_command(), command], check=True, stdin=stdin, stdout=stdout)
 
 
 def _require(key: str) -> str:

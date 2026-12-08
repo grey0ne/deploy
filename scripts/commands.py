@@ -60,7 +60,8 @@ def create_s3_dev_bucket():
     run_command(command)
 
 def copy_to_remote(source: str, destination: str):
-    run_command(f'scp {source} root@{project_env.project_domain}:{destination}')
+    from scripts.server import scp_command
+    subprocess.run(scp_command(source, destination), check=True)
 
 def get_image_hash(image_name: str) -> str:
     command = ["docker", "inspect", "--format={{index .RepoDigests 0}}", image_name]
@@ -323,14 +324,9 @@ HTTPS_CHECK_TIMEOUT = 180
 
 
 def _https_error(domain: str) -> str | None:
-    """None when the domain answers over https with a valid certificate (any HTTP status)."""
-    try:
-        urllib.request.urlopen(f"https://{domain}/", timeout=10)
-    except urllib.error.HTTPError:
-        return None
-    except (urllib.error.URLError, ssl.SSLError, OSError) as exc:
-        return str(getattr(exc, 'reason', exc))
-    return None
+    """None when the domain serves a valid certificate (also before the local resolver knows it)."""
+    from scripts.server import https_error
+    return https_error(domain)
 
 
 def check_prod_https() -> bool:

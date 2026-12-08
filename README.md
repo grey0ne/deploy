@@ -306,6 +306,16 @@ Production:
 | `djangoprod …`, `fastapiprod …` | One-off command in the production image (`manage.py …` / the given command). |
 | `logsprod <service>` | `docker service logs` of a production service. |
 
+### A new domain that does not resolve yet
+
+Right after `initinfra` creates the A record, the deploy machine's resolver may still answer "no
+such host" for a while (a negative answer cached before the record existed; macOS keeps it for the
+zone's minimum TTL). Production commands then take the address from public DNS over HTTPS
+(Cloudflare, Google) and connect by IP with `HostKeyAlias=<domain>`, so ssh still checks the
+server's key against the domain's `known_hosts` entry; the certificate check connects there with
+the domain's name (SNI). A warning says so. Nothing is stored. To clear the local cache instead:
+`sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder`.
+
 ## Reverse proxy
 
 `proxy/` is the balancer of dev and production (see `proxy/README.md`): TLS termination, routing

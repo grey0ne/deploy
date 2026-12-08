@@ -35,7 +35,8 @@ def run_command(command: str):
     subprocess.run(command, shell=True, check=True)
 
 def run_remote_commands(commands: list[str], check: bool = False):
-    ssh_command = ['ssh', f'root@{project_env.project_domain}', "bash -s"]
+    from scripts.server import ssh_command as server_ssh
+    ssh_command = [*server_ssh(), "bash -s"]
     command = "\n".join(commands)
     if project_env.verbose:
         for cmd in commands:
@@ -45,14 +46,16 @@ def run_remote_commands(commands: list[str], check: bool = False):
 
 def remote_command_output(command: str) -> str:
     # Reuses one ssh connection for repeated calls (e.g. polling the swarm during deploy)
+    from scripts.server import server_host, ssh_options
     ssh_command = [
         'ssh', '-o', 'ControlMaster=auto', '-o', 'ControlPath=/tmp/dc-ssh-%C', '-o', 'ControlPersist=60',
-        f'root@{project_env.project_domain}', 'bash -s',
+        *ssh_options(), f'root@{server_host()}', 'bash -s',
     ]
     return subprocess.run(ssh_command, input=command, encoding='utf8', stdout=subprocess.PIPE, check=True).stdout
 
 def remote_command_succeeds(command: str) -> bool:
-    ssh_command = ['ssh', f'root@{project_env.project_domain}', command]
+    from scripts.server import ssh_command as server_ssh
+    ssh_command = [*server_ssh(), command]
     return subprocess.run(ssh_command, stdout=subprocess.DEVNULL).returncode == 0
 
 def envsubst(from_file: str, to_file: str, variables: list[str] = []):

@@ -1,5 +1,4 @@
 import time
-import socket
 
 from scripts.do_utils import (
     get_or_create_droplet, get_or_create_project, get_public_address, list_droplets,
@@ -20,10 +19,10 @@ from scripts.paths import DEPLOY_ENV_FILE
 
 
 def _resolve(domain: str) -> str | None:
-    try:
-        return socket.gethostbyname(domain)
-    except OSError:
-        return None
+    """Where the domain points now, asked of public DNS: a local lookup of a domain without a record
+    yet would make the local resolver cache "no such host" past the record's creation below."""
+    from scripts.server import public_address
+    return public_address(domain)
 
 
 def init_do_infra():

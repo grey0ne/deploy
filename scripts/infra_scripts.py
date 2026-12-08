@@ -35,17 +35,20 @@ def script_input(script: str, env: dict[str, str]) -> str:
     return exports + script
 
 
-def run_infra_scripts(ssh_target: str, env: dict[str, str], directory: str = INFRA_SCRIPTS_DIR,
+def run_infra_scripts(ssh_target: str | None, env: dict[str, str], directory: str = INFRA_SCRIPTS_DIR,
                       run: Callable[..., subprocess.CompletedProcess] = subprocess.run) -> int:
-    """Runs the scripts on ssh_target; returns how many ran. Raises InfraScriptError on a failure."""
+    """Runs the scripts on ssh_target (None: the production server); returns how many ran. Raises
+    InfraScriptError on a failure."""
+    from scripts.server import ssh_command
+
     scripts = find_scripts(directory)
     for path in scripts:
         name = os.path.relpath(path, os.path.dirname(directory))
-        print(f'Infra script {name} on {ssh_target}', flush=True)
+        print(f'Infra script {name} on {ssh_command(ssh_target)[-1]}', flush=True)
         with open(path, encoding='utf-8') as f:
             script = f.read()
         # Output is not captured: the script reports its own progress
-        result = run(['ssh', ssh_target, 'bash -s'], input=script_input(script, env), text=True)
+        result = run([*ssh_command(ssh_target), 'bash -s'], input=script_input(script, env), text=True)
         if result.returncode != 0:
             raise InfraScriptError(f'{name} failed with exit code {result.returncode}')
     return len(scripts)
@@ -63,7 +66,7 @@ def infrascripts() -> int | None:
         print(f'No infrastructure scripts: {INFRA_SCRIPTS_DIR}/*.sh')
         return None
     try:
-        run_infra_scripts(f'root@{project_env.project_domain}', project_script_env())
+        run_infra_scripts(None, project_script_env())
     except InfraScriptError as e:
         print(f'Infra scripts stopped: {e}')
         return 1

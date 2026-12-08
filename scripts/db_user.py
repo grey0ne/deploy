@@ -162,7 +162,7 @@ def remote_psql_command(host: str, port: str | int, admin_user: str, admin_datab
 
 
 def ensure_database_user(
-    ssh_target: str,
+    ssh_target: str | None,
     connection: dict,
     role: str,
     database: str,
@@ -179,16 +179,18 @@ def ensure_database_user(
             'the DigitalOcean API did not return the admin password of the cluster: '
             'the token needs the database:view_credentials scope'
         )
-    if subprocess.run(['ssh', ssh_target, 'command -v docker'], capture_output=True).returncode != 0:
+    from scripts.server import ssh_command
+    ssh = ssh_command(ssh_target)
+    if subprocess.run([*ssh, 'command -v docker'], capture_output=True).returncode != 0:
         raise DatabaseUserError(
-            f'docker is not available on {ssh_target}: run `pc initprod` first, then `pc dbuser`'
+            f'docker is not available on {ssh[-1]}: run `pc initprod` first, then `pc dbuser`'
         )
     command = remote_psql_command(
         connection['host'], connection['port'], admin_user, connection.get('database') or 'defaultdb'
     )
     script = admin_password + '\n' + access_sql(role, database, scram_sha256(password), connection_limit)
     for attempt in range(1, attempts + 1):
-        result = subprocess.run(['ssh', ssh_target, command], input=script, text=True, capture_output=True)
+        result = subprocess.run([*ssh, command], input=script, text=True, capture_output=True)
         if result.returncode == 0:
             for line in result.stdout.splitlines():
                 if 'is owned by' in line:
@@ -250,7 +252,7 @@ def setup_database_user(ssh_target: str | None = None, cluster: dict | None = No
         print_status(f'Database user {role} owns {database}')
     limit = get_deploy_config().database_connection_limit
     ensure_database_user(
-        ssh_target or f'root@{project_env.project_domain}', connection, role, database, password,
+        ssh_target, connection, role, database, password,
         connection_limit=limit,
     )
     # Written only after the database accepted them, so env.prod never holds credentials that do not work.
