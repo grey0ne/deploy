@@ -41,6 +41,7 @@ git submodule sync deploy
   web_frontend/      client-side app, package.json (default spa.dir)               (if "spa")
   backend_data/      Django runtime data in dev (name kept for existing deployments)
   infrascripts/      optional *.sh run as root on the production server (initinfra, dc infrascripts)
+  custom_scripts/    optional project commands, run as `dc <name>` (below)
 ```
 
 | File | Purpose |
@@ -323,6 +324,23 @@ Production:
 | `initprod`, `deploybalancer` | Set up Docker and the balancer on the server; build and push the proxy image unless the registry already has it from the same sources, (re)start the production proxy. |
 | `djangoprod …`, `fastapiprod …` | One-off command in the production image (`manage.py …` / the given command). |
 | `logsprod <service>` | `docker service logs` of a production service. |
+
+### Project commands (`custom_scripts/`)
+
+Each file of `<project>/custom_scripts/` is a command of `dc`, named after the file without its
+extension, and `dc help` lists it under "Project". Files starting with `.` or `_` are skipped
+(helpers). The first lines may declare, as comments (`#`, `//` or `--`):
+
+```python
+# dc-description: Compare the upstream protocol with the pinned version
+# dc-env: dev            # dev | prod | none (default): env files loaded before the run
+```
+
+`.py` runs with the interpreter of `dc` (python3.15, standard library), `.sh` with bash, anything
+else must be executable with a shebang. The script runs from the project root with the remaining
+arguments (`dc protocol status --verbose`); its exit code is the exit code of `dc`. `dc-env: prod`
+also loads the deploy credentials, like every production command. A script cannot replace a
+command of this module: `dc help` marks such a name as not runnable.
 
 ### A new domain that does not resolve yet
 

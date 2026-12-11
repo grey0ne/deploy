@@ -16,12 +16,13 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal
 
+from scripts import custom_scripts
 from scripts.env_files import EnvFileError, EnvKind, ensure_prod_env_file, load_environment
 from scripts.errors import EnvConfigError, UsageError
 from scripts.printing import print_error
 
 Component = Literal['django', 'fastapi', 'go', 'nextjs']
-Group = Literal['Development', 'Data', 'Production']
+Group = Literal['Development', 'Data', 'Production', 'Project']
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -175,6 +176,24 @@ def print_help() -> None:
         for item in COMMANDS:
             if item.group == group:
                 print(f'  {item.name:<18} {item.description}')
+    scripts = custom_scripts.discover()
+    if scripts:
+        print('\nProject (custom_scripts/):')
+        for script in scripts:
+            note = ''
+            if script.name in COMMANDS_BY_NAME:
+                note = f'  [not runnable: "{script.name}" is a command of this module]'
+            elif script.problem:
+                note = f'  [not runnable: {script.problem}]'
+            print(f'  {script.name:<18} {script.description}{note}')
+
+
+def custom_command(name: str) -> Command | None:
+    """The dc command of custom_scripts/<name>.*; its handler gets the name first."""
+    script = custom_scripts.find(name)
+    if script is None:
+        return None
+    return command(name, script.description, 'scripts.custom_scripts:run', group='Project', env=script.env)
 
 
 def _resolve(handler: str) -> Callable[..., None]:
@@ -232,6 +251,8 @@ def main(argv: list[str]) -> int:
         return 0
     item = COMMANDS_BY_NAME.get(argv[0])
     args = argv[1:]
+    if item is None and (item := custom_command(argv[0])) is not None:
+        args = argv  # custom_scripts.run takes the script name first
     if item is None:
         item, args = COMPOSE_PASSTHROUGH, argv
     try:

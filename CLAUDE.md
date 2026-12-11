@@ -15,6 +15,7 @@ Shared deploy/dev tooling (`github.com/grey0ne/deploy`, formerly `django-deploy`
   deploy.json       required: enabled components, routing paths, optional services (see README.md, schema in deploy.schema.json)
   environment/      env.base (committed), env.dev, env.prod (secrets), version
   infrascripts/     optional *.sh run as root on the production server by initinfra / `dc infrascripts`
+  custom_scripts/   optional project commands: `dc <file name without extension>` (scripts/custom_scripts.py)
 ```
 
 Deploy credentials shared by all projects (`REGISTRY_USERNAME`/`REGISTRY_PASSWORD`, `SENTRY_RELEASE_TOKEN`, `DO_TOKEN`, `GREYID_ADMIN_TOKEN`, `env_files.DEPLOY_KEYS`) live in `~/environment/env.deploy` (`paths.DEPLOY_ENV_FILE`, overridable by `DEPLOY_ENV_FILE`), loaded by production commands only and never copied to the server. `env.prod` is the runtime environment of the production containers: never tell users to put deploy credentials there.
@@ -39,6 +40,7 @@ Rules for the code of every project built on this module (copy them into the pro
 - `compose/generated/` — dev and balancer compose files, generated from `deploy.json` (gitignored, never edit). `COMPOSE_PROFILES` is deprecated in favour of `deploy.json` `services.*.enabled`.
 - `scripts/` — Python deploy tooling (stdlib only, run with host `python3.15`):
   - `cli.py` — command registry, dispatch and error reporting (no traceback for config/env errors, exit code of a failed subprocess)
+  - `custom_scripts.py` — project commands: each file of `<project>/custom_scripts/` (not `.`/`_`-prefixed) is `dc <name>`, listed by `dc help` under "Project"; header comments `dc-description:` and `dc-env: dev|prod|none` (default none); `.py` runs with the interpreter of `dc`, `.sh` with bash, others must be executable; run from the project root with the remaining args, the exit code passes through. Commands of this module always win: a script with the same name is refused. Project scripts stay in the project, never here
   - `env_files.py` — parses and loads the env files once per run (quotes, `export`, `$VAR`; `~` is expanded in `constants.py`); warns about `DEPLOY_KEYS` left in env.prod
   - `paths.py` — project layout paths (importable before the environment is loaded); `errors.py` — `EnvConfigError`
   - `constants.py` — `Environment` dataclass built from env vars on import (`project_env`), so modules needing it are imported by `cli` after the env files are loaded
