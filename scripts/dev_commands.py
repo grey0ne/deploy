@@ -4,12 +4,13 @@ import subprocess
 from collections.abc import Sequence
 from typing import IO
 
-from scripts.compose.services import DEV_PROXY_IMAGE, POSTGRES_IMAGE, backend_internal_url
+from scripts.compose.services import DEV_POSTGRES_HOST, DEV_PROXY_IMAGE, backend_internal_url
 from scripts.constants import project_env
 from scripts.deploy_config import get_deploy_config
 from scripts.dev_balancer import (
     dev_proxy_is_newer, ensure_dev_balancer, generate_dev_certs, running_dev_proxy_image, update_dev_proxy,
 )
+from scripts.dev_shared import ensure_dev_shared, shared_compose
 from scripts.errors import UsageError
 from scripts.paths import BACKUP_DIR, BASE_ENV_FILE, DEV_ENV_FILE, GENERATED_COMPOSE_DIR
 from scripts.printing import print_status
@@ -56,7 +57,10 @@ def up(args: list[str]) -> None:
     else:
         # --remove-orphans: the nginx container of the previous balancer holds the same ports.
         run(balancer_compose('up', '-d', '--remove-orphans'))
-    run(dev_compose('up', '-d'))
+    # Shared Postgres/MinIO with the project's accounts, before the backends connect.
+    ensure_dev_shared(get_deploy_config())
+    # --remove-orphans: the former per-project postgres/minio containers (their volumes stay).
+    run(dev_compose('up', '-d', '--remove-orphans'))
 
 
 def rebuild(_args: list[str]) -> None:
@@ -145,6 +149,11 @@ def proxy(args: list[str]) -> None:
     run(balancer_compose(*args))
 
 
+def shared(args: list[str]) -> None:
+    """docker compose of the shared dev Postgres and MinIO (`dc shared logs postgres`)."""
+    run(shared_compose(*args))
+
+
 def updateproxy(_args: list[str]) -> None:
     update_dev_proxy()
 
@@ -181,7 +190,8 @@ def dumpdev(_args: list[str]) -> None:
     path = os.path.join(BACKUP_DIR, f'{project_env.project_name}dev.sql')
     print_status(f'Dumping the dev database to {path}')
     with open(path, 'w', encoding='utf-8') as out:
-        run(dev_compose('exec', '-T', 'postgres', 'pg_dump', f'--username={project_env.project_name}', project_env.project_name), stdout=out)
+        name = project_env.project_name
+        run(['docker', 'exec', '-e', f'PGPASSWORD={name}', DEV_POSTGRES_HOST, 'pg_dump', f'--username={name}', name], stdout=out)
 
 
 def restoredev(_args: list[str]) -> None:
@@ -190,10 +200,8 @@ def restoredev(_args: list[str]) -> None:
     with open(path, encoding='utf-8') as dump:
         run(
             [
-                'docker', 'run', '--rm', '-i', f'--network={project_env.project_name}',
-                '-e', f'PGPASSWORD={_database("DATABASE_PASSWORD")}', POSTGRES_IMAGE,
-                'psql', '-U', _database('DATABASE_USER'), '-h', _database('DATABASE_HOST'),
-                '-p', _database('DATABASE_PORT'), _database('DATABASE_NAME'),
+                'docker', 'exec', '-i', '-e', f'PGPASSWORD={_database("DATABASE_PASSWORD")}', DEV_POSTGRES_HOST,
+                'psql', '-U', _database('DATABASE_USER'), '-h', 'localhost', _database('DATABASE_NAME'),
             ],
             stdin=dump,
         )

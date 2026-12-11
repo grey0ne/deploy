@@ -8,7 +8,7 @@ production the spa build is served by that backend). Extra domains send everythi
 ``default_backend``. Dev sites use the self-signed certificates of dev_balancer.py, production
 sites get Let's Encrypt certificates from the proxy itself.
 """
-from scripts.compose.services import NEXTJS_PORT, backend_internal_url, spa_dev_url
+from scripts.compose.services import DEV_MINIO_HOST, NEXTJS_PORT, backend_internal_url, spa_dev_url
 from scripts.compose.yaml_dump import dump_yaml
 from scripts.constants import project_env
 from scripts.deploy_config import BackendName, DeployConfig, get_deploy_config
@@ -95,8 +95,8 @@ def _dev_media_site() -> dict:
         'domains': [f'media.{project_env.project_domain}'],
         'tls': _dev_tls(f'media_{name}'),
         'routes': [
-            {'paths': [f'/{name}-media'], 'upstream': f'http://{name}-minio:9000'},
-            {'paths': ['/'], 'upstream': f'http://{name}-minio:9001'},
+            {'paths': [f'/{name}-media'], 'upstream': f'http://{DEV_MINIO_HOST}:9000'},
+            {'paths': ['/'], 'upstream': f'http://{DEV_MINIO_HOST}:9001'},
         ],
     }
 

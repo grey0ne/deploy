@@ -80,6 +80,8 @@ COMMANDS: tuple[Command, ...] = (
     command('sh', 'bash in a running container: dc sh <service>', f'{DEV}:shell', compose=True),
     command('tmux', 'tmux session with the logs of the balancer and every component', f'{DEV}:tmux'),
     command('proxy', 'docker compose for the shared balancer: dc proxy logs -f proxy', f'{DEV}:proxy', compose=True),
+    command('shared', 'docker compose for the shared dev Postgres and MinIO: dc shared logs -f postgres',
+            f'{DEV}:shared', compose=True),
     command('updateproxy', 'Validate and write the balancer config (applied without a restart)',
             f'{DEV}:updateproxy', compose=True),
     command('gencerts', 'Regenerate and trust all dev certificates (+ /etc/hosts)', f'{DEV}:gencerts',

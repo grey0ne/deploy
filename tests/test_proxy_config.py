@@ -77,8 +77,8 @@ class ProxyConfigTest(unittest.TestCase):
              '/app/ssl/demo_extra.example.com.crt'],
         )
         self.assertEqual(_routes(sites[1]), {
-            '/demo-media': ('http://demo-minio:9000', None),
-            '/': ('http://demo-minio:9001', None),
+            '/demo-media': ('http://dev-minio:9000', None),
+            '/': ('http://dev-minio:9001', None),
         })
 
     def test_no_media_site_without_django(self) -> None:

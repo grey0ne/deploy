@@ -1,0 +1,161 @@
+"""Shared dev Postgres and MinIO: one container each for every project (like the balancer).
+
+`dc up` starts the ones the project needs (deploy.json `dev.postgres` / `dev.minio`) and provisions
+the project's own account, idempotently, as the superuser:
+
+- Postgres: the role `<name>` (password `<name>`) and the database `<name>` it owns;
+- MinIO: the user `<name>_minio` (secret `<name>_minio`) with a policy over the buckets `<name>-*`.
+
+The accounts keep the names and passwords of the former per-project containers, so env.dev changes
+only the hosts: `dc up` rewrites `DATABASE_HOST=<name>-postgres` and
+`S3_ENDPOINT_URL=http://<name>-minio:9000` in env.dev to the shared containers.
+"""
+import json
+import os
+import subprocess
+import time
+
+from scripts.compose.services import (
+    DEV_MINIO_ENDPOINT,
+    DEV_POSTGRES_SUPERPASSWORD,
+    DEV_MINIO_HOST,
+    DEV_MINIO_ROOT_PASSWORD,
+    DEV_MINIO_ROOT_USER,
+    DEV_POSTGRES_HOST,
+    DEV_POSTGRES_SUPERUSER,
+)
+from scripts.constants import project_env
+from scripts.deploy_config import DeployConfig
+from scripts.helpers import save_env_option
+from scripts.paths import DEV_ENV_FILE, GENERATED_COMPOSE_DIR
+from scripts.printing import print_status
+
+READY_TIMEOUT_SECONDS = 60
+# The mc alias of the shared MinIO inside its own container
+MC_ALIAS = 'devshared'
+
+
+def shared_compose(*args: str) -> list[str]:
+    return ['docker', 'compose', '-f', os.path.join(GENERATED_COMPOSE_DIR, 'dev_shared.yml'), *args]
+
+
+def _run(args: list[str], stdin: str | None = None) -> subprocess.CompletedProcess:
+    return subprocess.run(args, input=stdin, text=True, capture_output=True)
+
+
+def _check(args: list[str], stdin: str | None = None) -> str:
+    result = _run(args, stdin)
+    if result.returncode != 0:
+        raise SystemExit(f'{" ".join(args[:4])}…: {result.stderr.strip() or result.stdout.strip()}')
+    return result.stdout
+
+
+def _wait(what: str, probe: list[str]) -> None:
+    deadline = time.monotonic() + READY_TIMEOUT_SECONDS
+    while _run(probe).returncode != 0:
+        if time.monotonic() > deadline:
+            raise SystemExit(f'{what} is not ready after {READY_TIMEOUT_SECONDS}s: docker logs {what}')
+        time.sleep(1)
+
+
+def quote_ident(name: str) -> str:
+    return '"' + name.replace('"', '""') + '"'
+
+
+def quote_literal(value: str) -> str:
+    return "'" + value.replace("'", "''") + "'"
+
+
+def postgres_provision_sql(name: str) -> str:
+    """The project's role and database, created only when missing (psql: \\gexec)."""
+    role, password = quote_ident(name), quote_literal(name)
+    return (
+        f"SELECT 'CREATE ROLE {role} LOGIN PASSWORD ' || {quote_literal(password)}\n"
+        f"WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = {quote_literal(name)}) \\gexec\n"
+        f"SELECT {quote_literal(f'CREATE DATABASE {role} OWNER {role}')}\n"
+        f"WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = {quote_literal(name)}) \\gexec\n"
+    )
+
+
+def ensure_postgres_account(name: str) -> None:
+    # Over TCP: on the first start the image runs a temporary socket-only server for its init.
+    _wait(DEV_POSTGRES_HOST, ['docker', 'exec', DEV_POSTGRES_HOST, 'pg_isready', '-h', 'localhost', '-U', DEV_POSTGRES_SUPERUSER])
+    _check(
+        ['docker', 'exec', '-i', '-e', f'PGPASSWORD={DEV_POSTGRES_SUPERPASSWORD}', DEV_POSTGRES_HOST, 'psql',
+         '-v', 'ON_ERROR_STOP=1', '-q', '-h', 'localhost', '-U', DEV_POSTGRES_SUPERUSER, '-d', 'postgres'],
+        postgres_provision_sql(name),
+    )
+
+
+def minio_policy(name: str) -> dict:
+    """Everything on the project's own buckets `<name>-*`, nothing on the others'."""
+    return {
+        'Version': '2012-10-17',
+        'Statement': [
+            {'Effect': 'Allow', 'Action': ['s3:*'],
+             'Resource': [f'arn:aws:s3:::{name}-*', f'arn:aws:s3:::{name}-*/*']},
+            {'Effect': 'Allow', 'Action': ['s3:ListAllMyBuckets', 's3:GetBucketLocation'], 'Resource': ['arn:aws:s3:::*']},
+        ],
+    }
+
+
+def minio_access_key(name: str) -> str:
+    return f'{name}_minio'
+
+
+def _mc(*args: str, stdin: str | None = None) -> str:
+    return _check(['docker', 'exec', '-i', DEV_MINIO_HOST, 'mc', *args], stdin)
+
+
+def ensure_minio_account(name: str) -> None:
+    alias = ['alias', 'set', MC_ALIAS, 'http://localhost:9000', DEV_MINIO_ROOT_USER, DEV_MINIO_ROOT_PASSWORD]
+    _wait(DEV_MINIO_HOST, ['docker', 'exec', DEV_MINIO_HOST, 'mc', *alias])
+    policy, key = f'{name}-buckets', minio_access_key(name)
+    path = f'/tmp/{policy}.json'
+    _check(['docker', 'exec', '-i', DEV_MINIO_HOST, 'sh', '-c', f'cat > {path}'], json.dumps(minio_policy(name)))
+    _mc('admin', 'policy', 'create', MC_ALIAS, policy, path)  # creates or replaces
+    _mc('admin', 'user', 'add', MC_ALIAS, key, key)  # creates or resets the secret
+    info = json.loads(_mc('admin', 'user', 'info', MC_ALIAS, key, '--json'))
+    if policy not in (info.get('policyName') or '').split(','):
+        _mc('admin', 'policy', 'attach', MC_ALIAS, policy, '--user', key)
+
+
+def _read_env_value(path: str, key: str) -> str | None:
+    if not os.path.exists(path):
+        return None
+    value = None
+    with open(path, encoding='utf-8') as f:
+        for line in f:
+            stripped = line.strip().removeprefix('export ').strip()
+            if stripped.startswith(f'{key}='):
+                value = stripped.split('=', 1)[1].strip().strip('"\'')
+    return value
+
+
+def env_dev_updates(name: str, env_file: str = DEV_ENV_FILE) -> dict[str, str]:
+    """env.dev values that still point at the former per-project containers, with their new values."""
+    updates = {}
+    if _read_env_value(env_file, 'DATABASE_HOST') == f'{name}-postgres':
+        updates['DATABASE_HOST'] = DEV_POSTGRES_HOST
+    if _read_env_value(env_file, 'S3_ENDPOINT_URL') == f'http://{name}-minio:9000':
+        updates['S3_ENDPOINT_URL'] = DEV_MINIO_ENDPOINT
+    return updates
+
+
+def migrate_env_dev(name: str) -> None:
+    for key, value in env_dev_updates(name).items():
+        print_status(f'env.dev: {key}={value} (the shared dev container)')
+        save_env_option(key, value, DEV_ENV_FILE)
+
+
+def ensure_dev_shared(config: DeployConfig) -> None:
+    services = [service for service, enabled in (('postgres', config.postgres_enabled), ('minio', config.minio_enabled)) if enabled]
+    if not services:
+        return
+    name = project_env.project_name
+    subprocess.run(shared_compose('up', '-d', *services), check=True)
+    if config.postgres_enabled:
+        ensure_postgres_account(name)
+    if config.minio_enabled:
+        ensure_minio_account(name)
+    migrate_env_dev(name)

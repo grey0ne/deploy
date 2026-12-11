@@ -90,7 +90,7 @@ def read_env() -> Environment:
         sentry_release_token=sentry_release_token,
         sentry_projects=str(os.getenv('SENTRY_PROJECTS', f'{project_name}-frontend,{project_name}-backend')),
 
-        s3_endpoint_url = os.getenv('S3_ENDPOINT_URL', f'http://{project_name}-minio:9000'),
+        s3_endpoint_url = os.getenv('S3_ENDPOINT_URL', 'http://dev-minio:9000'),
         s3_access_key_id = os.getenv('S3_ACCESS_KEY_ID', f'{project_name}_minio'),
         s3_secret_key = os.getenv('S3_SECRET_KEY', f'{project_name}_minio'),
         s3_media_bucket = os.getenv('S3_MEDIA_BUCKET', f'{project_name}-media'),

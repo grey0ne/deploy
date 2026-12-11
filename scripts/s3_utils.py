@@ -94,7 +94,7 @@ def upload_dir(
 
 
 def get_client(verbose: bool = True) -> Any:
-    endpoint_url = project_env.s3_endpoint_url or f'http://{project_env.project_name}-minio:9000'
+    endpoint_url = project_env.s3_endpoint_url
     if verbose:
         print_status('Initiating S3 Client')
         print_status(f'S3 Endpoint {endpoint_url}')

@@ -234,7 +234,7 @@ Top level:
 | `greyid` | The project's OAuth client at Grey ID, created by `pc greyidclient` (and `initinfra`): `enabled` (default: when `env.prod` has a `GREYID_CLIENT_ID` line), `redirect_paths` (default `["/complete/greyid/"]`: Django social-auth, money, odaq; e.g. `["/auth/greyid/callback"]`) on `PROJECT_DOMAIN`. |
 | `max_body_size` | The largest request body of the application sites in the proxy (dev and prod), e.g. `"100m"`; default `"50000k"`. A larger request is answered 413 before it reaches the backend. |
 | `services` | Optional production (and dev) services: `celery` (requires `django`), `centrifugo`; `redis` is added when either is enabled. |
-| `dev` | Local-only services: `postgres`, `minio`. Both default to enabled when `django` is enabled, disabled otherwise. |
+| `dev` | Local-only services: `postgres`, `minio`. Both default to enabled when `django` is enabled, disabled otherwise. They are shared by every project (see *Shared dev Postgres and MinIO*). |
 
 Invalid values, overlapping `paths` of two backends, a missing `nextjs.backend` /
 `default_backend` or celery without Django stop every `dc` command with a readable message.
@@ -247,6 +247,22 @@ Invalid values, overlapping `paths` of two backends, a missing `nextjs.backend` 
   (and for spa in production) to `default_backend` (a single backend gets all traffic).
 - Extra domains (`EXTRA_DOMAINS`) send all traffic to `default_backend`.
 - With Django, `media.<domain>` serves MinIO in dev.
+
+### Shared dev Postgres and MinIO
+
+Like the balancer, dev Postgres and MinIO run once for all projects: the containers `dev-postgres`
+and `dev-minio` on `devnet` (compose project `devshared`, `dc shared <compose args>`, volumes
+`dev-postgres-data` / `dev-minio-data`). `dc up` starts the ones `deploy.json` `dev` enables and
+creates the project's accounts when missing, as the superuser (`scripts/dev_shared.py`):
+
+- Postgres: the role `<name>` with the password `<name>` and the database `<name>` it owns;
+- MinIO: the user `<name>_minio` (secret `<name>_minio`) allowed only on the buckets `<name>-*`.
+
+env.dev: `DATABASE_HOST=dev-postgres` (+ `DATABASE_USER`/`DATABASE_PASSWORD`/`DATABASE_NAME=<name>`),
+`S3_ENDPOINT_URL=http://dev-minio:9000`. Projects from before still pointing at `<name>-postgres` /
+`http://<name>-minio:9000` get those two lines rewritten by `dc up`; their former containers are
+removed (`--remove-orphans`), their volumes `<name>-postgres-data` / `<name>-minio-data` stay
+(`docker volume rm` them once unneeded): the shared accounts start empty.
 
 ### Frontend ↔ backend
 
@@ -288,7 +304,8 @@ Data:
 
 | Command | What it does |
 |---|---|
-| `dumpdev`, `restoredev` | Dev Postgres to / from `backup/<project>dev.sql`. |
+| `dumpdev`, `restoredev` | The project's database in the shared dev Postgres to / from `backup/<project>dev.sql`. |
+| `shared` | docker compose of the shared dev Postgres and MinIO: `dc shared logs -f postgres`. |
 | `dumpprod`, `restoreprod <db> <file>` | Production Postgres to `backup/<project>.sql` / from a file. |
 | `s3backupdev`, `s3restoredev`, `s3backupprod`, `s3restoreprod`, `s3createdevbucket` | S3 files to / from a local directory; create the dev bucket. |
 

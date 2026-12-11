@@ -203,35 +203,55 @@ def dev_spa_service(config: DeployConfig) -> dict:
     }
 
 
-def dev_postgres_service() -> dict:
-    name = project_env.project_name
-    return {
-        'image': POSTGRES_IMAGE,
-        'container_name': f'{name}-postgres',
-        'domainname': f'{name}-postgres',
-        'environment': {
-            'POSTGRES_PASSWORD': name,
-            'POSTGRES_USER': name,
-            'POSTGRES_DB': name,
-        },
-        'volumes': ['postgres-data:/var/lib/postgresql/data'],
-        'networks': ['app'],
-    }
+# Dev Postgres and MinIO are shared by every project (like the balancer): one container each on
+# devnet, compose project `devshared` (build_dev_shared_compose). `dc up` provisions the project's
+# own role + database and MinIO user (scripts/dev_shared.py); the containers only get the
+# superusers. Dev-only credentials, never used in production.
+DEV_SHARED_PROJECT = 'devshared'
+DEV_POSTGRES_HOST = 'dev-postgres'
+DEV_POSTGRES_SUPERUSER = 'postgres'
+DEV_POSTGRES_SUPERPASSWORD = 'devpostgres'
+DEV_MINIO_HOST = 'dev-minio'
+DEV_MINIO_ROOT_USER = 'devminio'
+DEV_MINIO_ROOT_PASSWORD = 'devminio-secret'
+DEV_MINIO_ENDPOINT = f'http://{DEV_MINIO_HOST}:9000'
 
 
-def dev_minio_service() -> dict:
-    name = project_env.project_name
+def build_dev_shared_compose() -> dict:
     return {
-        'command': 'server /data --console-address ":9001"',
-        'image': MINIO_IMAGE,
-        'container_name': f'{name}-minio',
-        'domainname': f'{name}-minio',
-        'environment': {
-            'MINIO_ROOT_USER': f'{name}_minio',
-            'MINIO_ROOT_PASSWORD': f'{name}_minio',
+        'name': DEV_SHARED_PROJECT,
+        'services': {
+            'postgres': {
+                'image': POSTGRES_IMAGE,
+                'container_name': DEV_POSTGRES_HOST,
+                'environment': {
+                    'POSTGRES_USER': DEV_POSTGRES_SUPERUSER,
+                    'POSTGRES_PASSWORD': DEV_POSTGRES_SUPERPASSWORD,
+                },
+                'volumes': ['postgres-data:/var/lib/postgresql/data'],
+                'networks': ['devnet'],
+                'restart': 'unless-stopped',
+            },
+            'minio': {
+                'image': MINIO_IMAGE,
+                'container_name': DEV_MINIO_HOST,
+                'command': 'server /data --console-address ":9001"',
+                'environment': {
+                    'MINIO_ROOT_USER': DEV_MINIO_ROOT_USER,
+                    'MINIO_ROOT_PASSWORD': DEV_MINIO_ROOT_PASSWORD,
+                },
+                'volumes': ['minio-data:/data'],
+                'networks': ['devnet'],
+                'restart': 'unless-stopped',
+            },
         },
-        'volumes': ['minio-data:/data'],
-        'networks': ['app', 'devnet'],
+        'volumes': {
+            'postgres-data': {'driver': 'local', 'name': 'dev-postgres-data'},
+            'minio-data': {'driver': 'local', 'name': 'dev-minio-data'},
+        },
+        'networks': {
+            'devnet': {'name': 'devnet', 'external': True},
+        },
     }
 
 
@@ -365,15 +385,7 @@ def prod_redis_service() -> dict:
 
 
 def _build_dev_optional_services(config: DeployConfig, services: dict) -> None:
-    if config.dev_includes_optional('postgres'):
-        services['postgres'] = dev_postgres_service()
-        for backend in ('django', 'fastapi', 'go'):
-            if backend in services:
-                services[backend]['depends_on'] = ['postgres']
-
-    if config.dev_includes_optional('minio'):
-        services['minio'] = dev_minio_service()
-
+    # postgres and minio are shared (build_dev_shared_compose), started by `dc up` before the project.
     if config.dev_includes_optional('celery'):
         services['celery'] = dev_celery_service()
 
@@ -402,16 +414,6 @@ def build_dev_compose(config: DeployConfig) -> dict:
     _build_dev_optional_services(config, services)
 
     volumes: dict = {}
-    if config.postgres_enabled:
-        volumes['postgres-data'] = {
-            'driver': 'local',
-            'name': f'{name}-postgres-data',
-        }
-    if config.minio_enabled:
-        volumes['minio-data'] = {
-            'driver': 'local',
-            'name': f'{name}-minio-data',
-        }
     if config.needs_redis():
         volumes['redis-data'] = {
             'driver': 'local',

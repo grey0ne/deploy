@@ -101,7 +101,10 @@ class GoComposeTest(unittest.TestCase):
     def test_dev_volumes_and_postgres(self) -> None:
         config = DeployConfig(go=GoConfig(enabled=True), default_backend='go', postgres_enabled=True)
         compose = services.build_dev_compose(config)
-        self.assertEqual(compose['services']['go']['depends_on'], ['postgres'])
+        # Postgres is the shared dev container (dev_shared.py), not a service of the project.
+        self.assertNotIn('depends_on', compose['services']['go'])
+        self.assertNotIn('postgres', compose['services'])
+        self.assertNotIn('postgres-data', compose['volumes'])
         self.assertNotIn('ports', compose['services']['go'])
         self.assertNotIn('environment', compose['services']['go'])
         self.assertEqual(compose['volumes']['go-mod'], {'driver': 'local', 'name': 'demo-go-mod'})

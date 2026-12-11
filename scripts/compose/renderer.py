@@ -5,6 +5,7 @@ from scripts.compose.services import (
     GENERATED_DIR,
     build_dev_balancer_compose,
     build_dev_compose,
+    build_dev_shared_compose,
     build_prod_balancer_compose,
     build_prod_compose,
 )
@@ -58,6 +59,10 @@ def render_prod_compose(
 def render_dev_balancer_compose() -> str:
     print_status('Rendering dev balancer compose')
     return _write_compose('dev_balancer.yml', build_dev_balancer_compose())
+
+
+def render_dev_shared_compose() -> str:
+    return _write_compose('dev_shared.yml', build_dev_shared_compose())
 
 
 def render_prod_balancer_compose() -> str:

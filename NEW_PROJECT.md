@@ -124,12 +124,20 @@ DJANGO_DEBUG=True
 PROJECT_DOMAIN=dev.<domain>
 S3_DOMAIN=dev.<domain>
 S3_SIGNATURE_VERSION=s3v4
-S3_ENDPOINT_URL=http://<name>-minio:9000
+DATABASE_HOST=dev-postgres
+DATABASE_USER=<name>
+DATABASE_PASSWORD=<name>
+DATABASE_NAME=<name>
+S3_ENDPOINT_URL=http://dev-minio:9000
+S3_ACCESS_KEY_ID=<name>_minio
+S3_SECRET_KEY=<name>_minio
 S3_MEDIA_BUCKET=<name>-media
 S3_ACL=public-read
 NEXT_TELEMETRY_DISABLED=1
 ```
 
+- Dev Postgres and MinIO are shared by all projects (`dev-postgres`, `dev-minio`); `pc up` creates
+  the project's role, database and MinIO user (README: *Shared dev Postgres and MinIO*).
 - `S3_SIGNATURE_VERSION=s3v4`: current MinIO rejects writes signed with the legacy `s3` (v2)
   signature (SignatureDoesNotMatch). Older projects still have `s3` and cannot upload in dev.
 - `DJANGO_DEBUG` is parsed with `bool()`: any non-empty value, including `False`, enables

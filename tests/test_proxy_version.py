@@ -101,6 +101,7 @@ class DevBalancerTest(unittest.TestCase):
     def up(self, running: str | None) -> list[list[str]]:
         calls: list[list[str]] = []
         with mock.patch.object(dev_commands, 'ensure_dev_balancer'), \
+                mock.patch.object(dev_commands, 'ensure_dev_shared'), \
                 mock.patch('scripts.dev_balancer.running_dev_proxy_image', return_value=running), \
                 mock.patch.object(dev_commands, 'running_dev_proxy_image', return_value=running), \
                 mock.patch.object(dev_commands, 'print_status'), \
@@ -124,6 +125,7 @@ class DevBalancerTest(unittest.TestCase):
     def test_skip_certs_is_passed_to_the_balancer_setup(self) -> None:
         for args, expected in (([], False), (['--skip-certs'], True)):
             with mock.patch.object(dev_commands, 'ensure_dev_balancer') as ensure, \
+                    mock.patch.object(dev_commands, 'ensure_dev_shared'), \
                     mock.patch.object(dev_commands, 'running_dev_proxy_image', return_value=DEV_PROXY_IMAGE), \
                     mock.patch.object(dev_commands, 'dev_proxy_is_newer', return_value=False), \
                     mock.patch.object(dev_commands, 'run'):
