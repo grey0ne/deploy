@@ -92,7 +92,7 @@ def ensure_client(
     if not token:
         raise GreyIDClientError(
             f'GREYID_ADMIN_TOKEN is not set in {DEPLOY_ENV_FILE}. Create one in the greyid project: '
-            '`pc goprod api-token create deploy`, then add GREYID_ADMIN_TOKEN=<token> to that file'
+            '`pc execprod api-token create deploy`, then add GREYID_ADMIN_TOKEN=<token> to that file'
         )
     payload = client_request(project_name, domain, config)
     status, body = post_client(api_url, token, payload)
@@ -110,7 +110,7 @@ def ensure_client(
         )
     if status == 401:
         raise GreyIDClientError(f'Grey ID rejected GREYID_ADMIN_TOKEN ({description}): create a new token with '
-                                '`pc goprod api-token create <name>` in the greyid project')
+                                '`pc execprod api-token create <name>` in the greyid project')
     raise GreyIDClientError(f'Grey ID answered {status}: {description}')
 
 

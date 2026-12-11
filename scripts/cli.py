@@ -22,7 +22,7 @@ from scripts.errors import EnvConfigError, UsageError
 from scripts.printing import print_error
 
 Component = Literal['django', 'fastapi', 'go', 'nextjs']
-Group = Literal['Development', 'Data', 'Production', 'Project']
+Group = Literal['Development', 'Compose', 'Data', 'Production', 'Project']
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -38,6 +38,8 @@ class Command:
     takes_args: bool = True
     # Writes production settings into env.prod: a missing one is created from env.prod.example first.
     creates_prod_env: bool = False
+    # The handler gets the command's own name first (docker compose subcommands, custom scripts).
+    passes_name: bool = False
 
     @property
     def name(self) -> str:
@@ -55,10 +57,12 @@ def command(
     requires: Component | None = None,
     takes_args: bool = True,
     creates_prod_env: bool = False,
+    passes_name: bool = False,
 ) -> Command:
     return Command(
         names=tuple(names.split()), description=description, handler=handler, group=group, env=env,
         compose=compose, requires=requires, takes_args=takes_args, creates_prod_env=creates_prod_env,
+        passes_name=passes_name,
     )
 
 
@@ -144,18 +148,31 @@ COMMANDS: tuple[Command, ...] = (
     command('logrotation', 'Log size limits of the production server: journald, logrotate (btmp, wtmp), Docker '
             'defaults; idempotent, restarts nothing but journald (also run by initinfra)',
             'scripts.server_logs:logrotation', group='Production', env='prod', takes_args=False),
-    command('djangoprod', 'manage.py in the production Django image: dc djangoprod <args>', f'{PROD}:djangoprod',
-            group='Production', env='prod', requires='django'),
-    command('fastapiprod', 'A command in the production FastAPI image: dc fastapiprod <command>',
-            f'{PROD}:fastapiprod', group='Production', env='prod', requires='fastapi'),
-    command('goprod', 'The binary of the production Go image: dc goprod <args>', f'{PROD}:goprod',
-            group='Production', env='prod', requires='go'),
+    command('execprod', 'A command in the production image of the backend (manage.py / the Go binary / the command itself): '
+            'dc execprod [<backend>] <args>', f'{PROD}:execprod', group='Production', env='prod'),
+    command('listprodcommands', 'The commands dc execprod runs in each backend', f'{PROD}:listprodcommands',
+            group='Production', env='prod', takes_args=False),
     command('logsprod', 'Logs of a production service: dc logsprod <service>', f'{PROD}:logsprod',
             group='Production', env='prod'),
 )
 
-# Anything that is not a command goes to docker compose with the dev compose file.
-COMPOSE_PASSTHROUGH = command('compose', 'docker compose with the dev compose file', f'{DEV}:compose', compose=True)
+# docker compose subcommands with the dev compose file: only these, never an unknown command
+# (a typo must not reach docker compose).
+COMPOSE_SUBCOMMANDS: tuple[tuple[str, str], ...] = (
+    ('logs', 'Logs of the dev services: dc logs -f <service>'),
+    ('ps', 'The dev containers and their state'),
+    ('run', 'A one-off command in a new dev container: dc run --rm <service> <command>'),
+    ('exec', 'A command in a running dev container: dc exec <service> <command>'),
+    ('build', 'Build the dev images: dc build [service]'),
+    ('restart', 'Restart dev services: dc restart [service]'),
+    ('stop', 'Stop the dev services'),
+    ('down', 'Stop and remove the dev containers (volumes stay)'),
+    ('pull', 'Pull the dev images'),
+)
+COMMANDS = COMMANDS + tuple(
+    command(name, description, f'{DEV}:compose', group='Compose', compose=True, passes_name=True)
+    for name, description in COMPOSE_SUBCOMMANDS
+)
 
 
 def index_commands(commands: tuple[Command, ...]) -> dict[str, Command]:
@@ -172,8 +189,8 @@ COMMANDS_BY_NAME = index_commands(COMMANDS)
 
 
 def print_help() -> None:
-    print('usage: dc <command> [args...]   (anything else goes to docker compose with the dev compose file)')
-    for group in ('Development', 'Data', 'Production'):
+    print('usage: dc <command> [args...]')
+    for group in ('Development', 'Compose', 'Data', 'Production'):
         print(f'\n{group}:')
         for item in COMMANDS:
             if item.group == group:
@@ -195,7 +212,8 @@ def custom_command(name: str) -> Command | None:
     script = custom_scripts.find(name)
     if script is None:
         return None
-    return command(name, script.description, 'scripts.custom_scripts:run', group='Project', env=script.env)
+    return command(name, script.description, 'scripts.custom_scripts:run', group='Project', env=script.env,
+                   passes_name=True)
 
 
 def _resolve(handler: str) -> Callable[..., None]:
@@ -251,12 +269,12 @@ def main(argv: list[str]) -> int:
     if not argv or argv[0] in ('help', '-h', '--help'):
         print_help()
         return 0
-    item = COMMANDS_BY_NAME.get(argv[0])
-    args = argv[1:]
-    if item is None and (item := custom_command(argv[0])) is not None:
-        args = argv  # custom_scripts.run takes the script name first
+    item = COMMANDS_BY_NAME.get(argv[0]) or custom_command(argv[0])
     if item is None:
-        item, args = COMPOSE_PASSTHROUGH, argv
+        print_error(f'Unknown command: {argv[0]} (dc help lists the commands; docker compose only through '
+                    f'{", ".join(name for name, _ in COMPOSE_SUBCOMMANDS)})')
+        return 1
+    args = argv if item.passes_name else argv[1:]
     try:
         execute(item, args)
     except KeyboardInterrupt:

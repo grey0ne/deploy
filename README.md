@@ -64,7 +64,7 @@ REGISTRY_USERNAME=<GitHub user>
 REGISTRY_PASSWORD=<GitHub token with write:packages>
 SENTRY_RELEASE_TOKEN=<Sentry organization token>
 DO_TOKEN=<DigitalOcean API token>
-GREYID_ADMIN_TOKEN=<token of the Grey ID admin API: `pc goprod api-token create deploy` in the greyid project>
+GREYID_ADMIN_TOKEN=<token of the Grey ID admin API: `pc execprod api-token create deploy` in the greyid project>
 DO_KEY_FINGERPRINT=<SSH key of new droplets>   # optional, not a secret
 ```
 
@@ -192,7 +192,7 @@ The Go Dockerfiles are generated into `deploy/compose/generated/Dockerfile.go{de
 context `go_backend/`). Dev: the source is mounted at `/app/src` and rebuilt by `air` on every
 change, the module and build caches live in the `<name>-go-mod` / `<name>-go-cache` volumes.
 Production: a static binary (`CGO_ENABLED=0`) on Alpine with CA certificates and time zones.
-`dc test` runs `go test ./...`, `dc go <args>` runs the binary in dev and `dc goprod <args>` in the
+`dc test` runs `go test ./...`, `dc go <args>` runs the binary in dev and `dc execprod <args>` in the
 production image.
 
 `nextjs`:
@@ -320,6 +320,7 @@ Development:
 | Command | What it does |
 |---|---|
 | `up` | Start the dev balancer and the project. First fixes only what is missing or outdated: dev certificates (generated and trusted; regenerated when they expire within 14 days or do not cover the domain), `/etc/hosts` entries, the `devnet` network, the proxy image and the project's proxy config `$PROXY_CONFIG_DIR/<project>.yaml` (default `~/proxy_configs`; validated with `proxy -check` together with all other projects' configs, then applied by the running proxy without a restart). `sudo` is asked only when a certificate or hosts entry must be added. `dc up --skip-certs` leaves certificates and `/etc/hosts` alone, so it never needs `sudo` (non-interactive runs, agents); existing certificates keep working, missing ones are reported. |
+| `logs`, `ps`, `run`, `exec`, `build`, `restart`, `stop`, `down`, `pull` | docker compose with the generated dev compose file (`cli.COMPOSE_SUBCOMMANDS`). Only these: an unknown command is an error, never passed to docker compose. |
 | `rebuild` | Rebuild images of all enabled components and restart. For Next.js it **deletes `package-lock.json`** and `node_modules` and runs `npm install`; to keep the lock file use `pc build <component>` and `pc run --rm -T nextjs npm ci`. |
 | `migrate` | Django `migrate` and/or `fastapi.migrate_command`. |
 | `test` | `pytest` in each enabled backend container. |
@@ -353,7 +354,8 @@ Production:
 | `dbuser` | The project's own database user in the cluster: creates `DATABASE_USER` (default the project name) with a new password, makes it the owner of `DATABASE_NAME` and of its objects, revokes the other roles' access, sets the role's connection limit (`database.connection_limit`), writes `DATABASE_*` into `env.prod` (then `deployprod`). SQL runs on the server as the cluster admin read from the DigitalOcean API. Moves a project off `doadmin`; idempotent. Also run by `initinfra`. |
 | `certprod` | Check that every production domain serves a valid certificate (the proxy issues and renews them). |
 | `initprod`, `deploybalancer` | Set up Docker and the balancer on the server; build and push the proxy image unless the registry already has it from the same sources, (re)start the production proxy. |
-| `djangoprod …`, `fastapiprod …` | One-off command in the production image (`manage.py …` / the given command). |
+| `execprod [<backend>] …` | One-off command in the production image of the project's backend: `manage.py …` (Django), the binary (Go), the given command (FastAPI); with several backends the first argument names one. |
+| `listprodcommands` | The commands `execprod` runs in each backend (`manage.py help --commands`, go_utils `app help`; FastAPI has no list). |
 | `logsprod <service>` | `docker service logs` of a production service. |
 
 ### Project commands (`custom_scripts/`)

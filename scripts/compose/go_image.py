@@ -19,7 +19,7 @@ GO_RUNTIME_IMAGE = 'alpine:3.23.2'
 AIR_VERSION = 'v1.67.4'
 # HTTP port of the Go server inside the container (routes of go.paths)
 GO_PORT = 8080
-# The binary in the production image; migrate_command and `dc goprod` call it by this name.
+# The binary in the production image; migrate_command and `dc execprod` call it by this name.
 GO_BINARY = '/usr/local/bin/app'
 # Source mount of the dev container
 DEV_SOURCE_DIR = '/app/src'

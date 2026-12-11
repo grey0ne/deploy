@@ -97,7 +97,7 @@ class EnvFileTest(unittest.TestCase):
 class RegistryTest(unittest.TestCase):
     def test_handlers_resolve_and_names_are_unique(self) -> None:
         cli.index_commands(cli.COMMANDS)
-        for item in (*cli.COMMANDS, cli.COMPOSE_PASSTHROUGH):
+        for item in cli.COMMANDS:
             self.assertTrue(callable(cli._resolve(item.handler)), item.handler)
 
     def test_commands_without_environment_import_without_it(self) -> None:
@@ -189,10 +189,19 @@ class ExecuteTest(unittest.TestCase):
         generate.assert_called_once_with()
         handler.assert_called_once_with(['--fake'])
 
-    def test_unknown_command_goes_to_docker_compose(self) -> None:
+    def test_compose_subcommands_get_their_name(self) -> None:
         _load, generate, handler = self.run_command('logs', ['-f', 'fastapi'])
         generate.assert_called_once_with()
         handler.assert_called_once_with(['logs', '-f', 'fastapi'])
+
+    def test_unknown_command_is_refused(self) -> None:
+        handler = mock.Mock()
+        with mock.patch.object(cli, '_resolve', return_value=handler), \
+                mock.patch.object(cli, 'custom_command', return_value=None), \
+                mock.patch.object(cli, 'print_error') as error:
+            self.assertEqual(cli.main(['config', '--services']), 1)
+        handler.assert_not_called()
+        self.assertIn('Unknown command: config', error.call_args.args[0])
 
 
 if __name__ == '__main__':

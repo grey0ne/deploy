@@ -35,7 +35,7 @@ def balancer_compose(*args: str) -> list[str]:
 
 
 def compose(args: list[str]) -> None:
-    """Anything that is not a `dc` command goes to docker compose with the dev compose file."""
+    """The docker compose subcommands of cli.COMPOSE_SUBCOMMANDS (args start with it), dev compose file."""
     run(dev_compose(*args))
 
 

@@ -343,8 +343,9 @@ One-off production commands and checks:
 
 ```bash
 pc logsprod django          # also: nextjs, celery, …
-pc djangoprod <command>     # manage.py in the production image, e.g. createsuperuser
-pc djangoprod showmigrations
+pc execprod <command>       # manage.py in the production image, e.g. createsuperuser
+pc execprod showmigrations
+pc listprodcommands         # what execprod can run
 curl -sI https://<domain>/
 ```
 
@@ -370,6 +371,6 @@ project's README and CLAUDE.md.
 
 Same flow with `fastapi_backend/` and the `fastapi` section of `deploy.json` (see README): no
 `django_utils`, migrations come from `fastapi.migrate_command`, one-off commands run with
-`pc fastapiprod <command>`, and there is no `django_utils` to initialise Sentry: configure the SDK
+`pc execprod <command>`, and there is no `django_utils` to initialise Sentry: configure the SDK
 in the application (Sentry platform `python-fastapi` for the backend project). Static files and the
 Django `collectstatic` step are absent.
