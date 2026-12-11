@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from scripts import custom_scripts
+from scripts.dev_env import ensure_dev_env_file
 from scripts.env_files import EnvFileError, EnvKind, ensure_prod_env_file, load_environment
 from scripts.errors import EnvConfigError, UsageError
 from scripts.printing import print_error
@@ -224,6 +225,8 @@ def _resolve(handler: str) -> Callable[..., None]:
 def execute(item: Command, args: list[str]) -> None:
     if item.creates_prod_env:
         ensure_prod_env_file()
+    if item.env == 'dev':
+        ensure_dev_env_file()
     if item.env is not None:
         load_environment(item.env)
         from scripts.deploy_config import get_deploy_config

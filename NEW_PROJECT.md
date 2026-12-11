@@ -116,7 +116,7 @@ DJANGO_WORKER_COUNT=2
 
 `version`: `0.0` (bumped and committed by `deployprod`).
 
-`env.dev` (gitignored):
+`env.dev` (gitignored; the first dev command creates it when missing — from `env.dev.example` if the project has one, else with these defaults):
 
 ```
 DJANGO_SECRET_KEY=<random, python -c "import secrets; print(secrets.token_urlsafe(50))">

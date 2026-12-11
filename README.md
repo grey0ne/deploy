@@ -47,7 +47,7 @@ git submodule sync deploy
 | File | Purpose |
 |---|---|
 | `environment/env.base` | Shared project settings: `PROJECT_NAME`, `PROJECT_DOMAIN`; `REGISTRY_HOSTNAME` (`ghcr.io`) and `REGISTRY_NAMESPACE` (`grey0ne`) only to override the defaults |
-| `environment/env.dev` | Development secrets and overrides |
+| `environment/env.dev` | Development secrets and overrides; created by the first dev command when missing (a copy of `env.dev.example`, else defaults from `env.base` and `deploy.json`) |
 | `environment/env.prod` | Production secrets of the project — copied to the server as the containers' environment |
 | `environment/version` | Release version, bumped by `deployprod` |
 | `~/environment/env.deploy` | Deploy credentials of this machine, shared by all projects (below); not part of the project |
@@ -305,7 +305,7 @@ defined by the HTTP API only (`/api/openapi.json`, auth cookies and endpoints).
 ## Commands
 
 Run from the project root as `pc <command>` (or `./deploy/dc <command>`; `pc help` lists them).
-Development commands load `env.base` + `env.dev` and regenerate the dev compose files first;
+Development commands create a missing `env.dev` (a copy of `environment/env.dev.example` when the project has one, else defaults: `PROJECT_DOMAIN=dev.<domain>`, the shared dev Postgres/MinIO accounts `dc up` creates when deploy.json enables them, a random `DJANGO_SECRET_KEY` for Django; mode 0600), load `env.base` + `env.dev` and regenerate the dev compose files first;
 production commands load `~/environment/env.deploy` + `env.base` + `env.prod` and never touch the
 dev files (`.env` is applied last in both). Anything that is not a command below goes to `docker compose` with the dev compose
 file (`pc logs -f fastapi`, `pc run --rm -T nextjs npm ci`, …).
