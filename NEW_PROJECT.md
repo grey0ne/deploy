@@ -150,6 +150,7 @@ pc up                  # first run asks for sudo: dev certificate, /etc/hosts, b
 pc rebuild             # images + npm install inside the nextjs container
 pc migrate
 pc s3createdevbucket   # media bucket in MinIO
+pc load_fixtures       # dev data from fixtures/*.json (README: Fixtures)
 pc generatetypes       # after the backend is running
 pc test
 ```

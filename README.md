@@ -249,6 +249,36 @@ Invalid values, overlapping `paths` of two backends, a missing `nextjs.backend` 
 - Extra domains (`EXTRA_DOMAINS`) send all traffic to `default_backend`.
 - With Django, `media.<domain>` serves MinIO in dev.
 
+### Fixtures
+
+Dev data lives in `<project>/fixtures/*.json`, backend-independent: rows of Postgres tables.
+
+```json
+{"tables": [
+  {"table": "banks", "rows": [{"id": "0b6b…0001", "name": "Kaspi Bank"}]},
+  {"table": "accounts", "rows": [{"id": "…", "bank_id": "0b6b…0001", "currency": "KZT"}]}
+]}
+```
+
+`pc load_fixtures [file.json ...]` (all files in name order by default) runs the loader of every
+backend in its dev container, with `fixtures/` mounted at `/fixtures` and `FIXTURES_DEV=1` (the
+loaders refuse to write without it). Each row is upserted by its table's primary key, which it must
+contain, so loading again updates instead of duplicating; only the columns it names are written
+(the rest keep defaults or values); values are JSON as Postgres reads them into the column type
+(`json_populate_recordset`). Tables go in the order listed (referenced ones first); unknown tables
+or columns fail; everything loads in one transaction, then serial/identity sequences move past the
+explicit ids. Rows go straight into the tables (no Django `save()` or signals).
+
+A backend implements the loader once, from the shared libraries; the command says which backend
+does not:
+
+- Go: `"load_fixtures": fixtures.Command(openPool)` in `app.Main` (`github.com/grey0ne/go_utils/fixtures`);
+  an unknown command exits with 2 (`app.ExitUnknownCommand`), which `pc load_fixtures` reports as not implemented.
+- Django: `'django_utils'` in `INSTALLED_APPS` (its `manage.py load_fixtures`).
+- FastAPI: no loader yet.
+
+The schema must be migrated first (`pc migrate`, or the backend migrates at start).
+
 ### Shared dev Postgres and MinIO
 
 Like the balancer, dev Postgres and MinIO run once for all projects: the containers `dev-postgres`
@@ -306,6 +336,7 @@ Data:
 | Command | What it does |
 |---|---|
 | `dumpdev`, `restoredev` | The project's database in the shared dev Postgres to / from `backup/<project>dev.sql`. |
+| `load_fixtures` | Dev data from `fixtures/*.json` (or the named files) through every backend that implements loading (see *Fixtures*); says which ones do not. |
 | `shared` | docker compose of the shared dev Postgres and MinIO: `dc shared logs -f postgres`. |
 | `dumpprod`, `restoreprod <db> <file>` | Production Postgres to `backup/<project>.sql` / from a file. |
 | `s3backupdev`, `s3restoredev`, `s3backupprod`, `s3restoreprod`, `s3createdevbucket` | S3 files to / from a local directory; create the dev bucket. |

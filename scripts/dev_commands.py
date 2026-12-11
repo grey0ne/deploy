@@ -12,8 +12,8 @@ from scripts.dev_balancer import (
 )
 from scripts.dev_shared import ensure_dev_shared, shared_compose
 from scripts.errors import UsageError
-from scripts.paths import BACKUP_DIR, BASE_ENV_FILE, DEV_ENV_FILE, GENERATED_COMPOSE_DIR
-from scripts.printing import print_status
+from scripts.paths import BACKUP_DIR, BASE_ENV_FILE, DEV_ENV_FILE, GENERATED_COMPOSE_DIR, PROJECT_DIR
+from scripts.printing import print_status, print_warning
 
 DEV_SUPERUSER_PASSWORD = 'devpass'
 
@@ -100,6 +100,95 @@ def dev_go_command(command: str) -> str:
     if words and words[0] in ('app', GO_BINARY):
         return f'go run {main}' + (f' {words[1]}' if len(words) > 1 else '')
     return command
+
+
+# ── Fixtures ──────────────────────────────────────────────────────────────────
+# Dev data from backend-independent JSON files in <project>/fixtures, loaded by the backends'
+# own command: go_utils `fixtures.Command` (`app load_fixtures`), django_utils
+# `manage.py load_fixtures`. Same format and SQL in both (see README: Fixtures).
+
+FIXTURES_DIR = os.path.join(PROJECT_DIR, 'fixtures')
+FIXTURES_MOUNT = '/fixtures'
+# The loaders write only with this set: never in production.
+FIXTURES_ENV = 'FIXTURES_DEV=1'
+# go_utils app.Main's exit status for an unknown command (app.ExitUnknownCommand)
+GO_UNKNOWN_COMMAND = 2
+
+FIXTURES_HOWTO = {
+    'go': 'register "load_fixtures": fixtures.Command(openPool) (github.com/grey0ne/go_utils/fixtures) in app.Main',
+    'django': "add 'django_utils' to INSTALLED_APPS (django_utils with management/commands/load_fixtures.py)",
+    'fastapi': 'FastAPI has no fixture loader yet',
+}
+
+
+def fixture_paths(args: list[str]) -> list[str]:
+    """The files to load as the containers see them: all of fixtures/ or the named ones."""
+    if not os.path.isdir(FIXTURES_DIR):
+        raise UsageError(f'No fixtures directory: put the dev data into {FIXTURES_DIR}/*.json')
+    if not args:
+        if not any(name.endswith('.json') for name in os.listdir(FIXTURES_DIR)):
+            raise UsageError(f'No fixture files (*.json) in {FIXTURES_DIR}')
+        return [FIXTURES_MOUNT]
+    paths = []
+    for arg in args:
+        name = os.path.relpath(os.path.abspath(arg), FIXTURES_DIR) if os.path.isabs(arg) or arg.startswith('fixtures/') else arg
+        if name.startswith('..') or not os.path.isfile(os.path.join(FIXTURES_DIR, name)):
+            raise UsageError(f'{arg}: not a file in {FIXTURES_DIR}')
+        paths.append(f'{FIXTURES_MOUNT}/{name}')
+    return paths
+
+
+def _fixtures_run(backend: str, *command: str) -> list[str]:
+    return dev_compose('run', '--rm', '-e', FIXTURES_ENV, '-v', f'{FIXTURES_DIR}:{FIXTURES_MOUNT}:ro', backend, *command)
+
+
+def _run_captured(args: list[str]) -> tuple[int, str]:
+    """Run, show the output and return it (to tell a missing command from a failure)."""
+    result = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    print(result.stdout, end='')
+    return result.returncode, result.stdout
+
+
+def _load_fixtures_go(paths: list[str]) -> bool:
+    main = get_deploy_config().go.main
+    # A built binary keeps the exit status (go run turns every failure into 1).
+    code, output = _run_captured(_fixtures_run('go', 'sh', '-c', f'go build -o /tmp/app {main} && /tmp/app load_fixtures {" ".join(paths)}'))
+    # Before go_utils' ExitUnknownCommand an unknown command exited with 1.
+    if code == GO_UNKNOWN_COMMAND or (code != 0 and 'unknown command' in output and 'load_fixtures' in output):
+        return False
+    if code != 0:
+        raise subprocess.CalledProcessError(code, 'app load_fixtures')
+    return True
+
+
+def _load_fixtures_django(paths: list[str]) -> bool:
+    probe = subprocess.run(dev_compose('run', '--rm', 'django', 'python', 'manage.py', 'help', 'load_fixtures'),
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if probe.returncode != 0:
+        return False
+    run(_fixtures_run('django', 'python', 'manage.py', 'load_fixtures', *paths))
+    return True
+
+
+def load_fixtures(args: list[str]) -> None:
+    """`dc load_fixtures [file.json ...]`: fixtures/ (or the named files) through every backend
+    that implements loading; says so for the ones that do not."""
+    paths = fixture_paths(args)
+    loaders = {'go': _load_fixtures_go, 'django': _load_fixtures_django}
+    missing = []
+    loaded = False
+    for backend in get_deploy_config().backends:
+        print_status(f'Loading fixtures with {backend}')
+        loader = loaders.get(backend)
+        if loader is not None and loader(paths):
+            loaded = True
+        else:
+            missing.append(backend)
+    hints = '; '.join(f'{backend}: {FIXTURES_HOWTO[backend]}' for backend in missing)
+    if not loaded:
+        raise UsageError(f'Loading fixtures is not implemented in this project ({hints})')
+    if missing:
+        print_warning(f'Fixtures not loaded by {", ".join(missing)}: not implemented ({hints})')
 
 
 def test(_args: list[str]) -> None:

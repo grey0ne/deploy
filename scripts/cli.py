@@ -75,6 +75,8 @@ COMMANDS: tuple[Command, ...] = (
             f'{DEV}:rebuild', compose=True),
     command('migrate', 'Django migrate, fastapi.migrate_command and/or go.migrate_command', f'{DEV}:migrate',
             compose=True),
+    command('load_fixtures', 'Dev data from fixtures/*.json (or the named files) through the backends: dc load_fixtures [file.json ...]',
+            f'{DEV}:load_fixtures', compose=True),
     command('test', 'Tests in each backend container (pytest, go test ./...)', f'{DEV}:test', compose=True),
     command('generatetypes', 'OpenAPI types into nextjs_frontend/api/apiTypes.ts', f'{DEV}:generatetypes',
             compose=True, requires='nextjs'),
