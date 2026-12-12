@@ -181,6 +181,7 @@ class EnsureSpacesTest(unittest.TestCase):
         FakeDO.keys, FakeDO.buckets, FakeDO.log, FakeDO.inactive_requests = {}, {}, [], 0
         self.saved: dict[str, str] = {}
         self.slept = 0.0
+        self.reported: list[str] = []
 
     def ensure(self, prod_env: dict[str, str], token: str = TOKEN):
         def save(key: str, value: str, create: bool = False) -> None:
@@ -191,7 +192,7 @@ class EnsureSpacesTest(unittest.TestCase):
             self.slept += seconds
         env = {'S3_ENDPOINT_URL': 'https://ams3.digitaloceanspaces.com', **prod_env}
         return ensure_spaces(project_name='money', prod_env=env, token=token, api_url=self.url,
-                             s3_endpoint=self.url, save=save, sleep=sleep)
+                             s3_endpoint=self.url, save=save, sleep=sleep, report=self.reported.append)
 
     def test_creates_buckets_and_key(self) -> None:
         FakeDO.buckets['money-static'] = 'us'
@@ -210,28 +211,44 @@ class EnsureSpacesTest(unittest.TestCase):
         self.assertEqual(FakeDO.keys[access]['name'], 'money')
         self.assertEqual(self.saved['S3_SECRET_KEY'], FakeDO.keys[access]['secret_key'])
         self.assertEqual([k['name'] for k in FakeDO.keys.values()], ['money'])  # no temporary key left
+        # Every step is shown, in order; the secrets never.
+        steps = [line for line in self.reported if not line.startswith('  ')]
+        self.assertEqual(steps, [
+            'Spaces of money: buckets money-media, money-static in ams3 (from the S3_*_BUCKET variables of env.prod)',
+            '1. Temporary full-access key deploy-tmp-money (buckets are created through the S3 API)',
+            '2. Buckets', '3. Deleting the temporary key DOKEY1…', "4. The project's key",
+        ])
+        output = '\n'.join(self.reported)
+        for expected in ('waiting', 'money-media: missing, creating (private)…', 'money-media: created',
+                         'money-static: exists, kept as is', f'created: {access}'):
+            self.assertIn(expected, output)
+        for secret in ('secret1', 'secret2'):  # the temporary key's and the project key's
+            self.assertNotIn(secret, output)
 
         # Run again with the key in env.prod: nothing created, the key checked.
         FakeDO.log = []
         self.saved = {}
+        self.reported = []
         again = self.ensure({'S3_MEDIA_BUCKET': 'money-media', 'S3_STATIC_BUCKET': 'money-static',
                              'S3_ACCESS_KEY_ID': access, 'S3_SECRET_KEY': FakeDO.keys[access]['secret_key']})
         self.assertEqual(again.created_buckets, [])
         self.assertFalse(again.key_created)
-        self.assertIn('has access to every bucket', again.messages[-1])
+        self.assertIn('it can write to every bucket: kept', self.reported[-1])
         self.assertEqual(self.saved, {})
 
         # A new bucket the existing key cannot reach: created, and the run says what to do.
         later = self.ensure({'S3_MEDIA_BUCKET': 'money-media', 'S3_PRIVATE_BUCKET': 'money-private',
                              'S3_ACCESS_KEY_ID': access, 'S3_SECRET_KEY': 'x'})
         self.assertEqual(later.created_buckets, ['money-private'])
-        self.assertIn('no write access to money-private', later.messages[-1])
+        self.assertIn('no write access to money-private', self.reported[-1])
 
     def test_leftover_temporary_key_is_deleted(self) -> None:
         FakeDO.keys['OLD'] = {'name': 'deploy-tmp-money', 'secret_key': 's', 'grants': []}
         FakeDO.keys['OTHER'] = {'name': 'deploy-tmp-odaq', 'secret_key': 's', 'grants': []}
         self.ensure({'S3_MEDIA_BUCKET': 'money-media', 'S3_ACCESS_KEY_ID': 'unknown', 'S3_SECRET_KEY': 'x'})
         self.assertNotIn('OLD', FakeDO.keys)
+        self.assertIn('  deleting the leftover of an interrupted run (OLD)…', self.reported)
+        self.assertIn('is not a Spaces key of this DigitalOcean account', self.reported[-1])
         self.assertIn('OTHER', FakeDO.keys)  # another project's run
 
     def test_foreign_bucket(self) -> None:
@@ -239,10 +256,12 @@ class EnsureSpacesTest(unittest.TestCase):
         with self.assertRaisesRegex(SpacesError, 'taken by another account'):
             self.ensure({'S3_MEDIA_BUCKET': 'money-media'})
         self.assertEqual(FakeDO.keys, {})  # the temporary key is deleted after a failure too
+        self.assertIn('  deleted', self.reported)
         self.assertEqual(self.saved, {})
 
     def test_skips_and_errors(self) -> None:
-        self.assertIn('No S3_*_BUCKET', self.ensure({}).messages[0])
+        self.ensure({})
+        self.assertIn('No S3_*_BUCKET', self.reported[0])
         with self.assertRaisesRegex(SpacesError, 'DO_TOKEN is not set'):
             self.ensure({'S3_MEDIA_BUCKET': 'money-media'}, token='')
         with self.assertRaisesRegex(SpacesError, 'spaces_key scopes'):

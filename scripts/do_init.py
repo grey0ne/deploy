@@ -96,8 +96,7 @@ def init_do_infra():
         print("After fixing it run `pc logrotation`")
     # Spaces buckets of the S3_*_BUCKET variables and the project's key (when env.prod has none)
     try:
-        for message in ensure_project_spaces().messages:
-            print(message)
+        ensure_project_spaces(report=print)
     except SpacesError as e:
         print(f"Spaces not set up: {e}")
         print("After fixing it run `pc spaces`")

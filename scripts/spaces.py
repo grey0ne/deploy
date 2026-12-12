@@ -47,7 +47,6 @@ class SpacesError(Exception):
 
 @dataclass
 class Result:
-    messages: list[str] = field(default_factory=list)
     created_buckets: list[str] = field(default_factory=list)
     key_created: bool = False
 
@@ -139,12 +138,14 @@ class S3:
 
 
 def bucket_state(s3: S3, bucket: str, sleep: Callable[[float], None] = time.sleep,
-                 timeout: float = KEY_PROPAGATION_TIMEOUT) -> str:
+                 timeout: float = KEY_PROPAGATION_TIMEOUT, report: Callable[[str], None] = lambda _: None) -> str:
     """'owned', 'missing' or 'foreign' (the name belongs to another account)."""
     waited = 0.0
     while True:
         status, code = s3.request('GET', f'/{bucket}?location')
         if code == 'InvalidAccessKeyId' and waited < timeout:  # the new key is not active yet
+            if waited == 0:
+                report(f'  the new key is not active in Spaces yet: waiting (up to {int(timeout)} s)…')
             sleep(2)
             waited += 2
             continue
@@ -248,66 +249,80 @@ def ensure_spaces(
     s3_endpoint: str | None = None,
     save: Callable[..., None],
     sleep: Callable[[float], None] = time.sleep,
+    report: Callable[[str], None] = print,
 ) -> Result:
-    """Create the missing buckets and, without S3 credentials in env.prod, the project's key."""
+    """Create the missing buckets and, without S3 credentials in env.prod, the project's key.
+    Every step is reported as it happens (secrets never)."""
     result = Result()
     buckets = project_buckets(project_name, prod_env)
     if not buckets:
-        result.messages.append('No S3_*_BUCKET in env.prod: no Spaces buckets to set up')
+        report('No S3_*_BUCKET in env.prod: no Spaces buckets to set up')
         return result
     if not token:
         raise SpacesError('DO_TOKEN is not set (expected in ~/environment/env.deploy)')
     region = spaces_region(prod_env.get('S3_ENDPOINT_URL', ''))
     endpoint = s3_endpoint or f'https://{region}.digitaloceanspaces.com'
     keys = SpacesKeys(token, api_url)
+    report(f'Spaces of {project_name}: buckets {", ".join(buckets)} in {region} (from the S3_*_BUCKET variables of env.prod)')
 
     temp_name = f'{TEMP_KEY_PREFIX}{project_name}'
-    for stale in keys.named(temp_name):  # left by an interrupted run
+    report(f'1. Temporary full-access key {temp_name} (buckets are created through the S3 API)')
+    for stale in keys.named(temp_name):
+        report(f'  deleting the leftover of an interrupted run ({stale["access_key"]})…')
         keys.delete(stale['access_key'])
+    report('  creating…')
     temp = keys.create(temp_name, [{'bucket': '', 'permission': 'fullaccess'}])
+    report(f'  created: {temp["access_key"]}')
     try:
+        report('2. Buckets')
         s3 = S3(endpoint, region, temp['access_key'], temp['secret_key'])
         for bucket in buckets:
-            state = bucket_state(s3, bucket, sleep=sleep)
+            report(f'  {bucket}: checking…')
+            state = bucket_state(s3, bucket, sleep=sleep, report=report)
             if state == 'foreign':
                 raise SpacesError(f'The bucket name {bucket} is taken by another account: choose another name')
             if state == 'missing':
+                report(f'  {bucket}: missing, creating (private)…')
                 create_bucket(s3, bucket)
                 result.created_buckets.append(bucket)
-                result.messages.append(f'Bucket {bucket} created in {region} (private)')
+                report(f'  {bucket}: created')
             else:
-                result.messages.append(f'Bucket {bucket} exists')
+                report(f'  {bucket}: exists, kept as is')
     finally:
+        report(f'3. Deleting the temporary key {temp["access_key"]}…')
         keys.delete(temp['access_key'])
+        report('  deleted')
 
+    report("4. The project's key")
     access_key = prod_env.get('S3_ACCESS_KEY_ID', '').strip()
     if access_key and prod_env.get('S3_SECRET_KEY', '').strip():
+        report(f'  env.prod has S3_ACCESS_KEY_ID {access_key}: checking its grants…')
         existing = keys.get(access_key)
         if existing is None:
-            result.messages.append(f'S3_ACCESS_KEY_ID {access_key} is not a Spaces key of this DigitalOcean account: '
-                                   'remove S3_ACCESS_KEY_ID and S3_SECRET_KEY from env.prod to create one')
+            report(f'  {access_key} is not a Spaces key of this DigitalOcean account: remove S3_ACCESS_KEY_ID and '
+                   'S3_SECRET_KEY from env.prod and run `pc spaces` again to create one')
             return result
         granted = {g.get('bucket') for g in existing.get('grants') or [] if g.get('permission') in ('readwrite', 'fullaccess')}
         missing = [b for b in buckets if b not in granted and '' not in granted]
         if missing:
-            result.messages.append(
-                f'The key in env.prod has no write access to {", ".join(missing)}; the API cannot change grants: '
-                'remove S3_ACCESS_KEY_ID and S3_SECRET_KEY from env.prod to create a new key, then delete the old '
-                f'one ({access_key}) in the DigitalOcean console')
+            report(f'  the key has no write access to {", ".join(missing)} and the API cannot change grants: remove '
+                   'S3_ACCESS_KEY_ID and S3_SECRET_KEY from env.prod, run `pc spaces` again, then delete the old key '
+                   f'({access_key}) in the DigitalOcean console')
         else:
-            result.messages.append('The Spaces key in env.prod has access to every bucket')
+            report('  it can write to every bucket: kept')
         return result
 
+    report(f'  env.prod has no key: creating {project_name} with readwrite on {", ".join(buckets)}…')
     key = keys.create(project_name, [{'bucket': b, 'permission': 'readwrite'} for b in buckets])
     save('S3_ACCESS_KEY_ID', key['access_key'], create=True)
     save('S3_SECRET_KEY', key['secret_key'], create=True)
     result.key_created = True
-    result.messages.append(f'Spaces key {project_name} created (readwrite on {", ".join(buckets)}); '
-                           'S3_ACCESS_KEY_ID and S3_SECRET_KEY written to env.prod')
+    report(f'  created: {key["access_key"]}; S3_ACCESS_KEY_ID and S3_SECRET_KEY written to env.prod '
+           '(the secret is not shown again: `pc deployprod` hands it to the containers)')
     return result
 
 
-def ensure_project_spaces() -> Result:
+def ensure_project_spaces(report: Callable[[str], None] = print) -> Result:
     """ensure_spaces for the current project (env files already loaded by dc)."""
     from scripts.constants import project_env
     from scripts.env_files import parse_env_file
@@ -318,6 +333,7 @@ def ensure_project_spaces() -> Result:
         prod_env=parse_env_file(PROD_ENV_FILE) if os.path.exists(PROD_ENV_FILE) else {},
         token=project_env.do_token or '',
         save=save_env_option,
+        report=report,
     )
 
 
@@ -325,9 +341,9 @@ def spaces() -> None:
     """dc spaces"""
     from scripts.printing import print_error, print_status
     try:
-        result = ensure_project_spaces()
+        result = ensure_project_spaces(report=print)
     except SpacesError as e:
         print_error(str(e))
         raise SystemExit(1) from e
-    for message in result.messages:
-        print_status(message)
+    created = ', '.join(result.created_buckets) or 'none'
+    print_status(f'Spaces ready: buckets created: {created}; new key: {"yes" if result.key_created else "no"}')
