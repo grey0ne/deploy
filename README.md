@@ -188,6 +188,10 @@ sends only `packages` to the build.
 | `migrate_command` | Run by `dc migrate` and on `deployprod`. `app` is the binary: in production `/usr/local/bin/app`, in dev `go run <main>` on the mounted source, e.g. `"app migrate"`. |
 | `tls_certs` | Mount the certificate of `PROJECT_DOMAIN` read-only at `/certs` for TLS on the `ports`. Dev: the dev balancer certificate (`TLS_CERT_FILE`, `TLS_KEY_FILE`). Production: the Let's Encrypt cache of the proxy (`TLS_ACME_CACHE_DIR`, `TLS_DOMAIN`): the file named after the domain holds the private key and the certificate chain, renewed by the proxy; the binary should reread it (e.g. on every handshake or periodically). |
 
+`deployprod` refuses unformatted Go code before it bumps the version: `gofmt -l` (of the build
+image's Go) over the tracked `.go` files of `go_backend/`, except `vendor/` and `testdata/`. Fix with
+`cd go_backend && gofmt -w .` and commit.
+
 The Go Dockerfiles are generated into `deploy/compose/generated/Dockerfile.go{dev,prod}` (build
 context `go_backend/`). Dev: the source is mounted at `/app/src` and rebuilt by `air` on every
 change, the module and build caches live in the `<name>-go-mod` / `<name>-go-cache` volumes.

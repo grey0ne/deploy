@@ -13,7 +13,9 @@ from scripts import hostmetrics, proxy_version
 from scripts.compose.services import (
     PROD_PROXY_SITES_DIR, prod_container_dir, prod_container_files_dir, prod_proxy_image,
 )
+from scripts.go_format import check_go_format
 from scripts.helpers import run_command, run_remote_commands
+from scripts.paths import GO_DIR
 from scripts.printing import print_status
 from scripts.constants import (
     PROJECT_DIR, project_env, get_docker_image_prefix, check_registry_config, COMPOSE_DIR, BASE_ENV_FILE, PROD_ENV_FILE,
@@ -161,6 +163,9 @@ def deploy_production():
     check_container_files(config)  # before the version bump: fail without side effects
     if config.spa.enabled:
         check_spa_sources(config.spa)  # before the version bump: fail without side effects
+    if config.go.enabled:
+        print_status('Checking the Go sources with gofmt')
+        check_go_format(GO_DIR)  # before the version bump: fail without side effects
     # The registry is asked whether the balancer image must be rebuilt (also before the bump)
     login_registry()
     proxy_plan = plan_proxy_image()
