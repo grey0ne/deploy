@@ -235,10 +235,48 @@ Top level:
 | `greyid` | The project's OAuth client at Grey ID, created by `pc greyidclient` (and `initinfra`): `enabled` (default: when `env.prod` has a `GREYID_CLIENT_ID` line), `redirect_paths` (default `["/complete/greyid/"]`: Django social-auth, money, odaq; e.g. `["/auth/greyid/callback"]`) on `PROJECT_DOMAIN`. |
 | `max_body_size` | The largest request body of the application sites in the proxy (dev and prod), e.g. `"100m"`; default `"50000k"`. A larger request is answered 413 before it reaches the backend. |
 | `services` | Optional production (and dev) services: `celery` (requires `django`), `centrifugo`; `redis` is added when either is enabled. |
+| `containers` | Extra ready-made containers of the project, by name (see *Extra containers*). |
 | `dev` | Local-only services: `postgres`, `minio`. Both default to enabled when `django` is enabled, disabled otherwise. They are shared by every project (see *Shared dev Postgres and MinIO*). |
 
 Invalid values, overlapping `paths` of two backends, a missing `nextjs.backend` /
 `default_backend` or celery without Django stop every `dc` command with a readable message.
+
+### Extra containers
+
+`containers.<name>` runs a ready-made image in dev and production, configured entirely here: deploy
+knows nothing about what it runs (a database of the project, an exporter, a worker of another
+language). Example (the metrics project):
+
+```json
+"containers": {
+  "victoriametrics": {
+    "image": "victoriametrics/victoria-metrics:v1.157.0",
+    "command": ["-storageDataPath=/storage", "-retentionPeriod=12", "-promscrape.config=/config/scrape.yml",
+                "-promscrape.configCheckInterval=1m"],
+    "volumes": { "data": "/storage" },
+    "files": { "victoriametrics": "/config" },
+    "port": 8428,
+    "url_env": "VICTORIAMETRICS_URL",
+    "stop_grace_period": "30s"
+  }
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `image` | Required, with a pinned tag or digest (`:latest` and no tag are refused). |
+| `command` | Arguments of the image's entrypoint, a list. Values are literal (`$` is escaped for compose). |
+| `environment` | Variables, an object of strings. |
+| `env_files` | `true`: the project's env files (`env.base` + `env.dev` / `env.prod`) too — secrets included; default `false`. |
+| `volumes` | Persistent data: name → path in the container. Dev: the docker volume `<project>-<name>-<volume>`; production: the host directory `/app/<project>/<name>/<volume>` (made by `deployprod`, never emptied; back it up yourself). |
+| `files` | Project directories mounted read-only: `"dir"` → path in the container. Dev mounts them directly; `deployprod` copies them to `/app/<project>/<name>/files/<dir>` and swaps them in atomically. The container is not restarted: it must re-read them itself. |
+| `port` | Its internal HTTP port. Never published or routed by the proxy. |
+| `url_env` | With `port`: the backends (and celery) get `http://<project>-<name>:<port>` in this variable. |
+| `stop_grace_period` | Time between SIGTERM and SIGKILL, e.g. `"30s"`. |
+
+The container's host is `<project>-<name>` on the project's network (dev: `app` and `devnet`;
+production: `prodnet`); `dc logs <name>` / `pc logsprod <name>` show its logs. Names of the
+generated services (`django`, `go`, `redis`, …) cannot be used.
 
 ### Routing
 

@@ -121,6 +121,43 @@ class GoConfig:
     tls_certs: bool = False
 
 
+# Names the generated compose files already use for their own services
+RESERVED_CONTAINER_NAMES = ('django', 'fastapi', 'go', 'nextjs', 'spa', 'celery', 'centrifugo', 'redis')
+_CONTAINER_NAME_RE = re.compile(r'^[a-z][a-z0-9-]{0,30}$')
+_VOLUME_NAME_RE = re.compile(r'^[a-z][a-z0-9_-]{0,30}$')
+_ENV_NAME_RE = re.compile(r'^[A-Z_][A-Z0-9_]*$')
+# An image with an explicit tag or digest, never the floating default
+_IMAGE_RE = re.compile(r'^[a-z0-9][a-z0-9._/-]*(:[A-Za-z0-9._-]+|@sha256:[0-9a-f]{64})$')
+_DURATION_RE = re.compile(r'^[1-9][0-9]*(ms|s|m|h)$')
+
+
+@dataclass(frozen=True)
+class ContainerConfig:
+    """An extra container of the project (``containers.<name>`` in deploy.json): a ready-made image
+    run as configured, in dev and in production. deploy knows nothing about what it runs: every
+    parameter comes from deploy.json. Host `<project>-<name>` on the project's networks (prodnet in
+    production), never routed by the proxy."""
+    name: str
+    image: str
+    # Arguments of the image's entrypoint (compose `command`), as a list
+    command: tuple[str, ...] = ()
+    environment: tuple[tuple[str, str], ...] = ()
+    # The project's env files (env.base + env.dev / env.prod) as its environment: secrets included
+    env_files: bool = False
+    # Persistent data: volume name → path in the container. Dev: the docker volume
+    # `<project>-<name>-<volume>`; production: the host directory /app/<project>/<name>/<volume>
+    volumes: tuple[tuple[str, str], ...] = ()
+    # Directories of the project mounted read-only: project-relative path → path in the container.
+    # Dev mounts them directly; deployprod copies them to /app/<project>/<name>/files/<dir> (the
+    # container does not restart: it must re-read them itself or be redeployed)
+    files: tuple[tuple[str, str], ...] = ()
+    # Internal HTTP port; with url_env the backends get `http://<project>-<name>:<port>` in that variable
+    port: int | None = None
+    url_env: str = ''
+    # Time between SIGTERM and SIGKILL (compose duration: "30s")
+    stop_grace_period: str = ''
+
+
 @dataclass(frozen=True)
 class NextjsConfig:
     enabled: bool = False
@@ -173,6 +210,7 @@ class DeployConfig:
     default_backend: BackendName | None = None
     celery_enabled: bool = False
     centrifugo_enabled: bool = False
+    containers: tuple[ContainerConfig, ...] = ()
     postgres_enabled: bool = True
     minio_enabled: bool = True
     max_body_size: str = DEFAULT_MAX_BODY_SIZE
@@ -463,6 +501,85 @@ def _parse_max_body_size(data: dict) -> str:
     return value
 
 
+def _string_map(value, field_name: str, key_re: re.Pattern, what: str) -> tuple[tuple[str, str], ...]:
+    if not isinstance(value, dict):
+        raise DeployConfigError(f'deploy.json field "{field_name}" must be an object')
+    for key, item in value.items():
+        if not key_re.match(key):
+            raise DeployConfigError(f'deploy.json field "{field_name}": invalid {what} {key!r}')
+        if not isinstance(item, str):
+            raise DeployConfigError(f'deploy.json field "{field_name}.{key}" must be a string, got: {item!r}')
+    return tuple(value.items())
+
+
+def _container_path(value: str, field_name: str) -> str:
+    if not value.startswith('/') or '..' in value.split('/'):
+        raise DeployConfigError(f'deploy.json field "{field_name}" must be an absolute path in the container, got: {value!r}')
+    return value
+
+
+def _parse_container(name: str, section) -> ContainerConfig:
+    where = f'containers.{name}'
+    if not _CONTAINER_NAME_RE.match(name) or name in RESERVED_CONTAINER_NAMES:
+        raise DeployConfigError(
+            f'deploy.json: invalid container name {name!r} (lowercase letters, digits and "-"; '
+            f'not one of {", ".join(RESERVED_CONTAINER_NAMES)})'
+        )
+    if not isinstance(section, dict):
+        raise DeployConfigError(f'deploy.json field "{where}" must be an object')
+    known = {'image', 'command', 'environment', 'env_files', 'volumes', 'files', 'port', 'url_env', 'stop_grace_period'}
+    unknown = set(section) - known
+    if unknown:
+        raise DeployConfigError(f'deploy.json field "{where}" has unknown keys: {", ".join(sorted(unknown))}')
+    image = section.get('image')
+    if not isinstance(image, str) or not _IMAGE_RE.match(image) or image.endswith(':latest'):
+        raise DeployConfigError(f'deploy.json field "{where}.image" must be an image with a pinned tag, got: {image!r}')
+    command = section.get('command', [])
+    if not isinstance(command, list) or not all(isinstance(a, str) for a in command):
+        raise DeployConfigError(f'deploy.json field "{where}.command" must be a list of strings')
+    env_files = section.get('env_files', False)
+    if not isinstance(env_files, bool):
+        raise DeployConfigError(f'deploy.json field "{where}.env_files" must be true or false')
+    volumes = _string_map(section.get('volumes', {}), f'{where}.volumes', _VOLUME_NAME_RE, 'volume name')
+    for volume, path in volumes:
+        _container_path(path, f'{where}.volumes.{volume}')
+    files = []
+    for source, path in _string_map(section.get('files', {}), f'{where}.files', re.compile(r'.+'), 'directory'):
+        parts = source.split('/')
+        if source.startswith('/') or '..' in parts or '.' in parts or not all(_PATH_SEGMENT_RE.match(p) for p in parts):
+            raise DeployConfigError(f'deploy.json field "{where}.files": {source!r} must be a directory of the project, like "victoriametrics"')
+        files.append((source, _container_path(path, f'{where}.files.{source}')))
+    port = section.get('port')
+    if port is not None and (isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535):
+        raise DeployConfigError(f'deploy.json field "{where}.port" must be a TCP port, got: {port!r}')
+    url_env = section.get('url_env', '')
+    if url_env and (not isinstance(url_env, str) or not _ENV_NAME_RE.match(url_env)):
+        raise DeployConfigError(f'deploy.json field "{where}.url_env" must be an environment variable name, got: {url_env!r}')
+    if url_env and port is None:
+        raise DeployConfigError(f'deploy.json field "{where}.url_env" needs "{where}.port"')
+    grace = section.get('stop_grace_period', '')
+    if grace and (not isinstance(grace, str) or not _DURATION_RE.match(grace)):
+        raise DeployConfigError(f'deploy.json field "{where}.stop_grace_period" must be a duration like "30s", got: {grace!r}')
+    return ContainerConfig(
+        name=name, image=image, command=tuple(command),
+        environment=_string_map(section.get('environment', {}), f'{where}.environment', _ENV_NAME_RE, 'variable name'),
+        env_files=env_files, volumes=volumes, files=tuple(files), port=port, url_env=url_env,
+        stop_grace_period=grace,
+    )
+
+
+def _parse_containers(data: dict) -> tuple[ContainerConfig, ...]:
+    """``containers``: extra containers of the project, by name."""
+    section = data.get('containers', {})
+    if not isinstance(section, dict):
+        raise DeployConfigError('deploy.json field "containers" must be an object')
+    containers = tuple(_parse_container(name, entry) for name, entry in section.items())
+    envs = [c.url_env for c in containers if c.url_env]
+    if len(envs) != len(set(envs)):
+        raise DeployConfigError('deploy.json: two containers set the same "url_env"')
+    return containers
+
+
 def _parse_database(data: dict) -> int:
     """``database.connection_limit``: a positive number, or -1 for no limit."""
     section = data.get('database', {})
@@ -610,6 +727,7 @@ def load_deploy_config() -> DeployConfig:
         default_backend=default_backend,
         celery_enabled=_service_enabled(data, 'celery', DEFAULT_SERVICES['celery']),
         centrifugo_enabled=_service_enabled(data, 'centrifugo', DEFAULT_SERVICES['centrifugo']),
+        containers=_parse_containers(data),
         postgres_enabled=_dev_enabled(data, 'postgres', django.enabled),
         minio_enabled=_dev_enabled(data, 'minio', django.enabled),
         max_body_size=_parse_max_body_size(data),
