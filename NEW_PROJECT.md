@@ -337,6 +337,10 @@ Project Settings → Client Keys.
 `django_utils.base_settings` initialises Sentry when `SENTRY_DSN` is set; the frontend SDK is
 configured by the copied `instrumentation*.ts` / `sentry.*.config.ts`.
 
+A Go backend (go_utils `app.Main`) reports its `log.Error` records through go_utils `sentryx` when
+`SENTRY_DSN` is set: one project `<name>-backend` with the platform `go`. Without a Next.js
+frontend set `SENTRY_PROJECTS=<name>-backend` in `env.base`, so the release goes only there.
+
 ## 6. First deploy
 
 Prerequisites on the developer machine: Docker, `python3.15`, ssh access as `root@<domain>`
