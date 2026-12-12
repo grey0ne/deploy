@@ -14,7 +14,7 @@ from scripts.constants import (
 )
 from scripts.compose.fastapi_image import DEV_DOCKERFILE, FASTAPI_PORT, uvicorn_command
 from scripts.compose.go_image import DEV_DOCKERFILE as GO_DEV_DOCKERFILE, DEV_SOURCE_DIR as GO_SOURCE_DIR, GO_PORT
-from scripts.deploy_config import BackendName, DeployConfig, PortMapping
+from scripts.deploy_config import BackendName, ContainerConfig, DeployConfig, PortMapping
 
 DJANGO_PORT = 8000
 NEXTJS_PORT = 3000
@@ -384,6 +384,78 @@ def prod_redis_service() -> dict:
     }
 
 
+# Extra containers of deploy.json `containers` (ContainerConfig): ready-made images, configured
+# entirely there. Host `<project>-<name>` in dev and production alike.
+def container_host(container: ContainerConfig) -> str:
+    return f'{project_env.project_name}-{container.name}'
+
+
+def container_url_environment(config: DeployConfig) -> dict[str, str]:
+    """The `url_env` variables of the containers, for the backends (and celery)."""
+    return {c.url_env: f'http://{container_host(c)}:{c.port}' for c in config.containers if c.url_env}
+
+
+def prod_container_dir(container: ContainerConfig) -> str:
+    return f'{project_env.prod_app_path}/{container.name}'
+
+
+def prod_container_files_dir(container: ContainerConfig, source: str) -> str:
+    return f'{prod_container_dir(container)}/files/{source}'
+
+
+def _literal(value: str) -> str:
+    # compose interpolates $VAR in the file: deploy.json values are literal
+    return value.replace('$', '$$')
+
+
+def _container_base(container: ContainerConfig) -> dict:
+    service: dict = {'image': container.image}
+    if container.command:
+        service['command'] = [_literal(a) for a in container.command]
+    if container.environment:
+        service['environment'] = {k: _literal(v) for k, v in container.environment}
+    if container.stop_grace_period:
+        service['stop_grace_period'] = container.stop_grace_period
+    return service
+
+
+def dev_container_volume(container: ContainerConfig, volume: str) -> str:
+    return f'{container_host(container)}-{volume}'
+
+
+def dev_container_service(container: ContainerConfig) -> dict:
+    service = _container_base(container)
+    service['container_name'] = container_host(container)
+    if container.env_files:
+        service['env_file'] = _env_files_dev()
+    mounts = [f'{dev_container_volume(container, v)}:{path}' for v, path in container.volumes]
+    mounts += [f'{PROJECT_DIR}/{source}:{path}:ro' for source, path in container.files]
+    if mounts:
+        service['volumes'] = mounts
+    service['networks'] = ['app', 'devnet']
+    service['restart'] = 'unless-stopped'
+    return service
+
+
+def prod_container_service(container: ContainerConfig) -> dict:
+    service = _container_base(container)
+    if container.env_files:
+        service['env_file'] = _env_files_prod()
+    mounts = [f'{prod_container_dir(container)}/{v}:{path}' for v, path in container.volumes]
+    mounts += [f'{prod_container_files_dir(container, source)}:{path}:ro' for source, path in container.files]
+    if mounts:
+        service['volumes'] = mounts
+    service['networks'] = ['prodnet']
+    return {container_host(container): service}
+
+
+def _with_container_urls(service: dict, config: DeployConfig) -> dict:
+    urls = container_url_environment(config)
+    if urls:
+        service['environment'] = {**service.get('environment', {}), **urls}
+    return service
+
+
 def _build_dev_optional_services(config: DeployConfig, services: dict) -> None:
     # postgres and minio are shared (build_dev_shared_compose), started by `dc up` before the project.
     if config.dev_includes_optional('celery'):
@@ -412,8 +484,18 @@ def build_dev_compose(config: DeployConfig) -> dict:
         services['spa'] = dev_spa_service(config)
 
     _build_dev_optional_services(config, services)
+    for key in list(services):
+        if key in config.backends or key == 'celery':
+            _with_container_urls(services[key], config)
+    for container in config.containers:
+        services[container.name] = dev_container_service(container)
 
     volumes: dict = {}
+    for container in config.containers:
+        for volume, _ in container.volumes:
+            volumes[dev_container_volume(container, volume)] = {
+                'driver': 'local', 'name': dev_container_volume(container, volume),
+            }
     if config.needs_redis():
         volumes['redis-data'] = {
             'driver': 'local',
@@ -470,6 +552,12 @@ def build_prod_compose(
         services.update(prod_centrifugo_service())
     if config.needs_redis():
         services.update(prod_redis_service())
+    name = project_env.project_name
+    for backend in (*config.backends, 'celery'):
+        if f'{name}-{backend}' in services:
+            _with_container_urls(services[f'{name}-{backend}'], config)
+    for container in config.containers:
+        services.update(prod_container_service(container))
 
     return {
         'services': with_prod_logging(services),

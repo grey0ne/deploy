@@ -280,6 +280,82 @@
         }
       },
       "description": "The project's OAuth client at Grey ID (https://id.grey.one), created by `dc greyidclient` (also run by initinfra)"
+    },
+    "containers": {
+      "type": "object",
+      "description": "Extra ready-made containers of the project, by name (README: Extra containers)",
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9-]{0,30}$",
+        "not": {
+          "enum": [
+            "django",
+            "fastapi",
+            "go",
+            "nextjs",
+            "spa",
+            "celery",
+            "centrifugo",
+            "redis"
+          ]
+        }
+      },
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "image"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "image": {
+            "type": "string",
+            "description": "Image with a pinned tag or digest"
+          },
+          "command": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "environment": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "env_files": {
+            "type": "boolean"
+          },
+          "volumes": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "pattern": "^/"
+            },
+            "description": "Persistent data: name -> path in the container"
+          },
+          "files": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "pattern": "^/"
+            },
+            "description": "Project directory -> path in the container (read-only)"
+          },
+          "port": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535
+          },
+          "url_env": {
+            "type": "string",
+            "pattern": "^[A-Z_][A-Z0-9_]*$"
+          },
+          "stop_grace_period": {
+            "type": "string",
+            "pattern": "^[1-9][0-9]*(ms|s|m|h)$"
+          }
+        }
+      }
     }
   },
   "additionalProperties": false

@@ -1,5 +1,6 @@
 import os
 import shlex
+import subprocess
 import tempfile
 
 from scripts.shell_commands import get_init_swarm_script
@@ -9,11 +10,13 @@ from scripts.commands import (
     collect_static, upload_images, login_registry, build_images, deployed_proxy_reference,
 )
 from scripts import proxy_version
-from scripts.compose.services import PROD_PROXY_SITES_DIR, prod_proxy_image
+from scripts.compose.services import (
+    PROD_PROXY_SITES_DIR, prod_container_dir, prod_container_files_dir, prod_proxy_image,
+)
 from scripts.helpers import run_command, run_remote_commands
 from scripts.printing import print_status
 from scripts.constants import (
-    project_env, get_docker_image_prefix, check_registry_config, COMPOSE_DIR, BASE_ENV_FILE, PROD_ENV_FILE,
+    PROJECT_DIR, project_env, get_docker_image_prefix, check_registry_config, COMPOSE_DIR, BASE_ENV_FILE, PROD_ENV_FILE,
 )
 from scripts.deploy_config import DeployConfig, get_deploy_config
 from scripts.release import release_version, update_version
@@ -96,9 +99,47 @@ def run_backend_migrations(config: DeployConfig) -> None:
             _run_in_prod_image("go", f"sh -c {shlex.quote(config.go.migrate_command)}")
 
 
+def container_remote_dirs(config: DeployConfig) -> list[str]:
+    """Host directories of the extra containers' volumes: a bind mount of a missing directory
+    fails the swarm task, so they are made before the stack is updated (never emptied)."""
+    return [
+        f'mkdir -p {shlex.quote(prod_container_dir(c) + "/" + volume)}'
+        for c in config.containers for volume, _ in c.volumes
+    ]
+
+
+def container_files_commands(staged: str, target: str) -> list[str]:
+    """Swap a copied directory into place: the container sees the old or the new files, never none."""
+    old = shlex.quote(target + '.old')
+    t, n = shlex.quote(target), shlex.quote(staged)
+    return ['set -e', f'rm -rf {old}', f'if [ -e {t} ]; then mv {t} {old}; fi', f'mv {n} {t}', f'rm -rf {old}']
+
+
+def check_container_files(config: DeployConfig) -> None:
+    for c in config.containers:
+        for source, _ in c.files:
+            if not os.path.isdir(os.path.join(PROJECT_DIR, source)):
+                raise SystemExit(f'deploy.json containers.{c.name}.files: no directory {source}/ in the project')
+
+
+def copy_container_files(config: DeployConfig) -> None:
+    """The `files` directories of the extra containers, mounted read-only from the host."""
+    from scripts.server import scp_command
+    for c in config.containers:
+        for source, _ in c.files:
+            target = prod_container_files_dir(c, source)
+            staged = target + '.new'
+            print_status(f'Copying {source}/ for {c.name}')
+            run_remote_commands([f'mkdir -p {shlex.quote(os.path.dirname(target))}', f'rm -rf {shlex.quote(staged)}'], check=True)
+            scp = scp_command(os.path.join(PROJECT_DIR, source), staged)
+            subprocess.run([scp[0], '-r', *scp[1:]], check=True)
+            run_remote_commands(container_files_commands(staged, target), check=True)
+
+
 def deploy_production():
     check_registry_config()
     config = get_deploy_config()
+    check_container_files(config)  # before the version bump: fail without side effects
     if config.spa.enabled:
         check_spa_sources(config.spa)  # before the version bump: fail without side effects
     # The registry is asked whether the balancer image must be rebuilt (also before the bump)
@@ -127,7 +168,9 @@ def deploy_production():
     remote_dirs = [f"mkdir -p {project_env.prod_app_path}"]
     if config.django.enabled:
         remote_dirs.append(f"mkdir -p {project_env.prod_app_path}/backend_data")
+    remote_dirs += container_remote_dirs(config)
     run_remote_commands(remote_dirs)
+    copy_container_files(config)
 
     print_status(f"Copying compose files to {project_env.project_domain}")
 
