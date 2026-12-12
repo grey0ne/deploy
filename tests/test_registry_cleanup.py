@@ -10,6 +10,9 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.environ.setdefault('PROJECT_NAME', 'demo')
 os.environ.setdefault('PROJECT_DOMAIN', 'demo.example.com')
 
+from unittest import mock  # noqa: E402
+
+from scripts import registry_cleanup  # noqa: E402
 from scripts.registry_cleanup import Version, plan  # noqa: E402
 
 
@@ -48,6 +51,35 @@ class PlanTest(unittest.TestCase):
         versions = [Version(i, f'sha256:m{i}', f'2026-12-{i:02d}T00:00:00Z') for i in range(1, 6)]
         doomed = plan(versions, {v.digest: [] for v in versions}, keep=3)
         self.assertEqual([v.digest for v in doomed], ['sha256:m1', 'sha256:m2'])
+
+
+class FailureTest(unittest.TestCase):
+    def test_never_fatal(self) -> None:
+        with mock.patch.object(registry_cleanup, 'project_packages', return_value=['demo-django', 'demo-nextjs']), \
+                mock.patch.object(registry_cleanup.project_env, 'registry_hostname', 'ghcr.io'), \
+                mock.patch.object(registry_cleanup, 'clean_package', side_effect=[TimeoutError('read timed out'), 3]) as clean, \
+                mock.patch.object(registry_cleanup, 'print_warning') as warn:
+            registry_cleanup.clean_registry()
+        self.assertEqual(clean.call_count, 2)
+        self.assertIn('read timed out', warn.call_args[0][0])
+
+    def test_manifest_read_retried(self) -> None:
+        versions = [Version(i, f'sha256:m{i}', f'2026-12-{i:02d}T00:00:00Z') for i in range(1, 13)]
+        calls: list[str] = []
+
+        def children(host: str, repo: str, token: str, digest: str) -> list[str]:
+            calls.append(digest)
+            if digest == 'sha256:m1' and calls.count(digest) < 3:
+                raise TimeoutError('slow')
+            return []
+
+        with mock.patch.object(registry_cleanup, '_owner_path', return_value='users/x'), \
+                mock.patch.object(registry_cleanup, '_versions', return_value=versions), \
+                mock.patch.object(registry_cleanup, '_registry_token', return_value='t'), \
+                mock.patch.object(registry_cleanup, '_children', side_effect=children), \
+                mock.patch.object(registry_cleanup, 'print_status'):
+            self.assertEqual(registry_cleanup.clean_package('demo-django', keep=10, dry_run=True), 2)
+        self.assertEqual(calls.count('sha256:m1'), 3)
 
 
 if __name__ == '__main__':

@@ -27,7 +27,9 @@ from scripts.printing import print_status, print_warning
 
 KEEP = 10
 # Manifests read at once (one request each: hundreds for a repository never cleaned).
-PARALLEL = 8
+PARALLEL = 4
+# Tries of a manifest read: ghcr.io may not answer one of many in time.
+TRIES = 3
 API = 'https://api.github.com'
 MANIFEST_TYPES = ', '.join([
     'application/vnd.oci.image.index.v1+json',
@@ -130,10 +132,13 @@ def clean_package(package: str, keep: int = KEEP, dry_run: bool = False) -> int:
     registry_token = _registry_token(host, repository, project_env.registry_username or '', token)
 
     def read(v: Version) -> tuple[str, list[str]]:
-        try:
-            return v.digest, _children(host, repository, registry_token, v.digest)
-        except (urllib.error.URLError, KeyError, ValueError) as e:
-            raise CleanupError(f'{package}: the manifest {v.digest} is not read ({e}): nothing deleted') from e
+        for attempt in range(TRIES):
+            try:
+                return v.digest, _children(host, repository, registry_token, v.digest)
+            except (OSError, KeyError, ValueError) as e:  # URLError, timeouts, a bad answer
+                if attempt == TRIES - 1:
+                    raise CleanupError(f'{package}: the manifest {v.digest} is not read ({e}): nothing deleted') from e
+        raise AssertionError('unreachable')
 
     with ThreadPoolExecutor(max_workers=PARALLEL) as pool:
         children = dict(pool.map(read, versions))
@@ -167,8 +172,8 @@ def clean_registry(keep: int = KEEP, dry_run: bool = False) -> None:
     for package in project_packages():
         try:
             n = clean_package(package, keep, dry_run)
-        except (CleanupError, urllib.error.URLError) as e:
-            print_warning(f'Registry cleanup: {e}')
+        except Exception as e:  # never fatal: the deploy is done, the next one cleans up
+            print_warning(f'Registry cleanup: {package}: {e}')
             continue
         if n:
             print_status(f'Registry: {package}: {n} old versions {"would be " if dry_run else ""}deleted (kept the newest {keep})')
