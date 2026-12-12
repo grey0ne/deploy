@@ -9,7 +9,7 @@ from scripts.commands import (
     copy_to_remote, get_image_hash, update_swarm, check_prod_https, ensure_balancer,
     collect_static, upload_images, login_registry, build_images, deployed_proxy_reference,
 )
-from scripts import proxy_version
+from scripts import hostmetrics, proxy_version
 from scripts.compose.services import (
     PROD_PROXY_SITES_DIR, prod_container_dir, prod_container_files_dir, prod_proxy_image,
 )
@@ -145,10 +145,13 @@ def deploy_production():
     # The registry is asked whether the balancer image must be rebuilt (also before the bump)
     login_registry()
     proxy_plan = plan_proxy_image()
+    hostmetrics_plan = hostmetrics.plan_image()
     new_version = update_version()
 
     build_images(proxy_plan)
+    hostmetrics.build_image(hostmetrics_plan)
     upload_images(proxy_plan)
+    hostmetrics.push_image(hostmetrics_plan)
 
     # Release version after build to avoid debug releases
     release_version(new_version)
@@ -182,6 +185,7 @@ def deploy_production():
     copy_to_remote(PROD_ENV_FILE, f"{project_env.prod_app_path}/env")
     run_remote_commands([get_init_swarm_script()])
     ensure_balancer()
+    hostmetrics.ensure()
 
     run_backend_migrations(config)
 

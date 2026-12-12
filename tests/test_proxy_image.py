@@ -138,11 +138,16 @@ class DeployOrderTest(unittest.TestCase):
             'build_images': record('build'),
             'upload_images': record('upload'),
         }
-        with mock.patch.multiple(deploy_production, **patches), \
+        hostmetrics = mock.Mock(
+            plan_image=record('plan hostmetrics', plan), build_image=record('build hostmetrics'),
+            push_image=record('push hostmetrics'),
+        )
+        with mock.patch.multiple(deploy_production, **patches, hostmetrics=hostmetrics), \
                 mock.patch.object(deploy_production, 'release_version', side_effect=RuntimeError('stop')):
             with self.assertRaises(RuntimeError):
                 deploy_production.deploy_production()
-        self.assertEqual(calls, ['check', 'login', 'plan', 'bump', 'build', 'upload'])
+        self.assertEqual(calls, ['check', 'login', 'plan', 'plan hostmetrics', 'bump', 'build', 'build hostmetrics',
+                                 'upload', 'push hostmetrics'])
 
     def test_mismatch_stops_before_the_bump(self) -> None:
         bump = mock.Mock()

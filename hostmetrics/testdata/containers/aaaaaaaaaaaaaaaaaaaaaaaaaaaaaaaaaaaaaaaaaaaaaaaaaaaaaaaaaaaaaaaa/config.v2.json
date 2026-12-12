@@ -1,0 +1,1 @@
+{"ID":"aaaa","Name":"/money_money-go.1.abc123","State":{"Running":true,"Pid":4242,"StartedAt":"2026-12-12T10:00:00.5Z"},"Config":{"Image":"ghcr.io/grey0ne/money-go@sha256:1","Env":["GREYID_CLIENT_SECRET=fake-secret-never-shown","PATH=/usr/bin"],"Labels":{"com.docker.stack.namespace":"money","com.docker.swarm.service.name":"money_money-go","com.docker.swarm.task.id":"abc123"}}}

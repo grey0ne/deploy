@@ -85,14 +85,19 @@ class ProxyPlan:
     reason: str
 
 
-def plan(image: str, fingerprint: str, state: RemoteState, labels: dict[str, str]) -> ProxyPlan:
+PROXY_SOURCES = ('deploy/proxy', 'PROXY_VERSION in deploy/scripts/compose/services.py')
+
+
+def plan(image: str, fingerprint: str, state: RemoteState, labels: dict[str, str],
+         sources: tuple[str, str] = PROXY_SOURCES) -> ProxyPlan:
+    """sources: the directory of the image and where its version is set, for the error."""
     published = labels.get(FINGERPRINT_LABEL)
     if state == 'found' and published == fingerprint:
         return ProxyPlan(image, fingerprint, False, f'{image} is published and unchanged')
     if state == 'found' and published:
         raise EnvConfigError(
-            f'deploy/proxy differs from the published {image}: bump PROXY_VERSION in '
-            'deploy/scripts/compose/services.py (the tag is shared by every server)'
+            f'{sources[0]} differs from the published {image}: bump {sources[1]} '
+            '(the tag is shared by every server)'
         )
     reason = {
         'found': f'{image} was published without a source fingerprint',
@@ -102,8 +107,8 @@ def plan(image: str, fingerprint: str, state: RemoteState, labels: dict[str, str
     return ProxyPlan(image, fingerprint, True, reason)
 
 
-def plan_publish(image: str, proxy_dir: str) -> ProxyPlan:
-    return plan(image, source_fingerprint(proxy_dir), *remote_labels(image))
+def plan_publish(image: str, proxy_dir: str, sources: tuple[str, str] = PROXY_SOURCES) -> ProxyPlan:
+    return plan(image, source_fingerprint(proxy_dir), *remote_labels(image), sources=sources)
 
 
 def local_image_is_current(proxy_plan: ProxyPlan) -> bool:

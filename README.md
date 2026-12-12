@@ -465,6 +465,22 @@ The proxy requests new certificates on its first start; the old certbot files ar
 In dev, `pc up` replaces the `nginx` container; projects with an older deploy submodule are
 not served by the proxy until they update it.
 
+## Server metrics (`hostmetrics/`)
+
+`hostmetrics` exports the metrics of the server and of its containers in the Prometheus text
+format: CPU, memory, load, filesystems, disks and network of the host (`node_*`, the names of
+node_exporter) and CPU, memory, IO, network and processes of every running container with its
+stack and service (`container_*`, the names of cAdvisor). It reads the host's `/proc`, `/sys`
+(cgroups v2), its filesystems and `/var/lib/docker/containers/*/config.v2.json`, all read-only —
+no Docker socket. One per node (stack `hostmetrics`, global mode) on `prodnet`, port 9100, never
+routed by the proxy; the metrics project scrapes `hostmetrics:9100`.
+
+Like the balancer it is shared by every project of the server: `deployprod` builds and pushes
+`<registry>/<namespace>/deploy-hostmetrics:<HOSTMETRICS_VERSION>` once per version and starts or
+upgrades the stack when the server runs none or an older one (never a downgrade). Production only:
+`dc up` does not start it. Bump `HOSTMETRICS_VERSION` (`scripts/hostmetrics.py`) with every change of
+`hostmetrics/`.
+
 ## Compose generation
 
 Compose files are generated under `deploy/compose/generated/` (gitignored, never edited) from

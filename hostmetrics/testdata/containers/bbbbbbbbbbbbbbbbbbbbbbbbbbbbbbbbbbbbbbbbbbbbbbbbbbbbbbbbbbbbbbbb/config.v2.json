@@ -1,0 +1,1 @@
+{"Name":"/money_money-go.1.old","State":{"Running":false,"Pid":0,"StartedAt":"2026-12-01T10:00:00Z"},"Config":{"Env":["SECRET=fake-secret-never-shown"],"Labels":{"com.docker.stack.namespace":"money","com.docker.swarm.service.name":"money_money-go"}}}
