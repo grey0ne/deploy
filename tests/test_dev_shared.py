@@ -52,6 +52,14 @@ class EnvDevTest(unittest.TestCase):
             g.write('DATABASE_HOST=db.example.com\n')
         self.assertEqual(dev_shared.env_dev_updates('demo', f.name), {})
 
+    def test_buckets_of_the_project(self) -> None:
+        with tempfile.NamedTemporaryFile('w', suffix='.env', delete=False) as f:
+            f.write('S3_MEDIA_BUCKET=demo-media\nexport S3_BACKUP_BUCKET="demo-backups"\n'
+                    'S3_OTHER_BUCKET=other-files\nS3_ACCESS_KEY_ID=demo-key\nS3_DUP_BUCKET=demo-media\n')
+        self.addCleanup(os.unlink, f.name)
+        self.assertEqual(dev_shared.dev_buckets('demo', f.name), ['demo-media', 'demo-backups'])
+        self.assertEqual(dev_shared.dev_buckets('demo', f.name + '.missing'), [])
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -4,7 +4,8 @@
 the project's own account, idempotently, as the superuser:
 
 - Postgres: the role `<name>` (password `<name>`) and the database `<name>` it owns;
-- MinIO: the user `<name>_minio` (secret `<name>_minio`) with a policy over the buckets `<name>-*`.
+- MinIO: the user `<name>_minio` (secret `<name>_minio`) with a policy over the buckets `<name>-*`,
+  and the buckets env.dev names (`S3_*_BUCKET=<name>-…`, like `pc spaces` in production).
 
 The accounts keep the names and passwords of the former per-project containers, so env.dev changes
 only the hosts: `dc up` rewrites `DATABASE_HOST=<name>-postgres` and
@@ -12,6 +13,7 @@ only the hosts: `dc up` rewrites `DATABASE_HOST=<name>-postgres` and
 """
 import json
 import os
+import re
 import subprocess
 import time
 
@@ -118,6 +120,25 @@ def ensure_minio_account(name: str) -> None:
     info = json.loads(_mc('admin', 'user', 'info', MC_ALIAS, key, '--json'))
     if policy not in (info.get('policyName') or '').split(','):
         _mc('admin', 'policy', 'attach', MC_ALIAS, policy, '--user', key)
+    for bucket in dev_buckets(name):
+        _mc('mb', '--ignore-existing', f'{MC_ALIAS}/{bucket}')
+
+
+BUCKET_VARIABLE = re.compile(r'^S3_[A-Z0-9_]*BUCKET$')
+
+
+def dev_buckets(name: str, env_file: str = DEV_ENV_FILE) -> list[str]:
+    """The buckets of env.dev (`S3_*_BUCKET` values) that belong to the project (`<name>-…`)."""
+    if not os.path.exists(env_file):
+        return []
+    buckets = []
+    with open(env_file, encoding='utf-8') as f:
+        for line in f:
+            key, sep, value = line.strip().removeprefix('export ').partition('=')
+            value = value.strip().strip('"\'')
+            if sep and BUCKET_VARIABLE.match(key.strip()) and value.startswith(f'{name}-') and value not in buckets:
+                buckets.append(value)
+    return buckets
 
 
 def _read_env_value(path: str, key: str) -> str | None:

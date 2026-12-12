@@ -325,7 +325,8 @@ and `dev-minio` on `devnet` (compose project `devshared`, `dc shared <compose ar
 creates the project's accounts when missing, as the superuser (`scripts/dev_shared.py`):
 
 - Postgres: the role `<name>` with the password `<name>` and the database `<name>` it owns;
-- MinIO: the user `<name>_minio` (secret `<name>_minio`) allowed only on the buckets `<name>-*`.
+- MinIO: the user `<name>_minio` (secret `<name>_minio`) allowed only on the buckets `<name>-*`, and
+  the buckets env.dev names (`S3_*_BUCKET=<name>-…`), like `pc spaces` does in production.
 
 env.dev: `DATABASE_HOST=dev-postgres` (+ `DATABASE_USER`/`DATABASE_PASSWORD`/`DATABASE_NAME=<name>`),
 `S3_ENDPOINT_URL=http://dev-minio:9000`. Projects from before still pointing at `<name>-postgres` /
