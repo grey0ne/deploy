@@ -24,7 +24,8 @@ What is automated and what is not:
 | Repository skeleton, submodules, env files | by hand (this guide) |
 | Dev certificates, `/etc/hosts`, dev proxy config, compose | `pc up` |
 | DNS A record, Postgres database, droplet | DigitalOcean console or `pc initinfra` (careful, see 4.2) |
-| Spaces buckets and their CDN subdomains (`static.`, `media.`) | DigitalOcean console, by hand |
+| Spaces buckets (private) and the project's Spaces key | `pc spaces`, also run by `pc initinfra` (section 4.3) |
+| CDN subdomains of public buckets (`static.`, `media.`) | DigitalOcean console, by hand |
 | Grey ID client (sign-in) | `pc greyidclient`, also run by `pc initinfra` (section 4.2) |
 | Sentry projects | Sentry UI or Sentry MCP (section 5) |
 | Images, migrations, Swarm stack, proxy config and certificates, Sentry release | `pc deployprod` |
@@ -216,7 +217,8 @@ other projects of the shared server alone. Then it sets the server's log size li
 `GREYID_CLIENT_SECRET` yet, it creates the client `<name>` at Grey ID like `pc greyidclient`
 (redirect URIs: `https://<domain>` + deploy.json `greyid.redirect_paths`, default
 `/complete/greyid/`) and writes `GREYID_CLIENT_ID` / `GREYID_CLIENT_SECRET` into `env.prod`; it needs
-`GREYID_ADMIN_TOKEN` in `~/environment/env.deploy`. It is interactive: the user runs it.
+`GREYID_ADMIN_TOKEN` in `~/environment/env.deploy`. Before Grey ID it creates the Spaces buckets
+and key like `pc spaces` (section 4.3). It is interactive: the user runs it.
 Confirm with the user before running it: it creates paid resources.
 
 A project on a new dedicated server: `initinfra` (droplet, DNS, database), then `initprod`
@@ -237,7 +239,20 @@ API) must be granted to the admin by DigitalOcean support or recreated under ano
 
 ### 4.3 Spaces (S3) buckets
 
-Create in the same Spaces region as the other projects (`ams3`):
+`pc spaces` (also run by `initinfra`) creates them: the buckets are the values of the
+`S3_*_BUCKET` variables of `env.prod` (each must start with `<name>-`), in the region of
+`S3_ENDPOINT_URL` (`https://ams3.digitaloceanspaces.com`). The DigitalOcean API has no bucket
+endpoint, so a temporary full-access Spaces key (`deploy-tmp-<name>`, deleted at the end, also
+after a failure) creates the missing ones through the S3 API — always private (public objects get
+`S3_ACL=public-read` per object). When `env.prod` has no `S3_ACCESS_KEY_ID` / `S3_SECRET_KEY`, it
+creates the project's key `<name>` with `readwrite` on these buckets only and writes both into
+`env.prod` (the secret is shown once). An existing key is never changed (the API cannot change
+grants): for a bucket it cannot reach, the command says to remove both lines and run it again,
+then delete the old key in the console. `DO_TOKEN` needs the `spaces_key` scopes (create, read,
+delete). Idempotent; it creates paid resources (Spaces is billed per account once enabled):
+confirm with the user.
+
+Buckets of the usual layout (same Spaces region as the other projects, `ams3`):
 
 | Bucket | Access | CDN custom subdomain |
 |---|---|---|

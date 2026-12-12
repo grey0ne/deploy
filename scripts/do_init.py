@@ -13,6 +13,7 @@ from scripts.infra_scripts import InfraScriptError, find_scripts, project_script
 from scripts.droplet_choice import NewDroplet, choose_droplet
 from scripts.greyid_client import GreyIDClientError, ensure_project_client
 from scripts.server_logs import ServerLogsError, setup_log_rotation
+from scripts.spaces import SpacesError, ensure_project_spaces
 from scripts.constants import (
     project_env, STATUS_CHECK_INTERVAL
 )
@@ -93,6 +94,13 @@ def init_do_infra():
     except ServerLogsError as e:
         print(f"Log rotation not set up: {e}")
         print("After fixing it run `pc logrotation`")
+    # Spaces buckets of the S3_*_BUCKET variables and the project's key (when env.prod has none)
+    try:
+        for message in ensure_project_spaces().messages:
+            print(message)
+    except SpacesError as e:
+        print(f"Spaces not set up: {e}")
+        print("After fixing it run `pc spaces`")
     # The OAuth client at Grey ID (projects that sign in with it and have no secret yet)
     try:
         print(ensure_project_client().message)
