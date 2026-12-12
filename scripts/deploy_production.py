@@ -109,10 +109,29 @@ def container_remote_dirs(config: DeployConfig) -> list[str]:
 
 
 def container_files_commands(staged: str, target: str) -> list[str]:
-    """Swap a copied directory into place: the container sees the old or the new files, never none."""
-    old = shlex.quote(target + '.old')
+    """Move a copied directory's files into place, keeping the target directory itself.
+
+    The container bind-mounts the target directory: the mount holds that very directory, not its
+    path, so replacing the directory (mv) would leave the running container with the old, deleted
+    one. Instead every file is renamed into it (atomic per file: a reader sees the old or the new
+    file, never a partial one), then what the new copy no longer has is removed.
+    """
     t, n = shlex.quote(target), shlex.quote(staged)
-    return ['set -e', f'rm -rf {old}', f'if [ -e {t} ]; then mv {t} {old}; fi', f'mv {n} {t}', f'rm -rf {old}']
+    # Gone from the new copy, or a file there where a directory was (or the reverse).
+    stale = ('for p; do if [ ! -e "$0/$p" ]; then rm -rf "$p"; '
+             'elif [ -d "$0/$p" ]; then [ -d "$p" ] || rm -f "$p"; '
+             'elif [ -d "$p" ]; then rm -rf "$p"; fi; done')
+    return [
+        'set -e',
+        f'mkdir -p {t}',
+        f'cd {t}',
+        f"find . -depth -mindepth 1 -exec sh -c {shlex.quote(stale)} {n} {{}} +",
+        f'cd {n}',
+        f"find . -mindepth 1 -type d -exec sh -c 'for d; do mkdir -p \"$0/$d\"; done' {t} {{}} +",
+        f"find . ! -type d -exec sh -c 'for f; do mv -f \"$f\" \"$0/$f\"; done' {t} {{}} +",
+        'cd /',
+        f'rm -rf {n}',
+    ]
 
 
 def check_container_files(config: DeployConfig) -> None:

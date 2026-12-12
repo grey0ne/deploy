@@ -3,7 +3,9 @@
 Run from the project root: python3.15 -m unittest discover deploy/tests
 """
 import os
+import subprocess
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -123,10 +125,42 @@ class ContainerDeployTest(unittest.TestCase):
         self.assertEqual(deploy_production.container_remote_dirs(config_with(VM)),
                          ['mkdir -p /app/demo/victoriametrics/data'])
 
-    def test_files_swapped_into_place(self) -> None:
-        self.assertEqual(deploy_production.container_files_commands('/x/c.new', '/x/c'), [
-            'set -e', 'rm -rf /x/c.old', 'if [ -e /x/c ]; then mv /x/c /x/c.old; fi', 'mv /x/c.new /x/c', 'rm -rf /x/c.old',
-        ])
+    def test_files_moved_into_place(self) -> None:
+        # Run the commands for real: the target directory stays the same (a running container
+        # bind-mounts it), its files are the new copy's, stale ones are gone.
+        with tempfile.TemporaryDirectory() as tmp:
+            target, staged = os.path.join(tmp, 'c dir'), os.path.join(tmp, 'c dir.new')
+            for path, text in {'scrape.yml': 'old', 'gone.yml': 'x', 'sub/a.yml': 'old', 'was_file': 'x'}.items():
+                os.makedirs(os.path.dirname(os.path.join(target, path)), exist_ok=True)
+                with open(os.path.join(target, path), 'w') as f:
+                    f.write(text)
+            os.makedirs(os.path.join(target, 'gone_dir/deep'))
+            inode = os.stat(target).st_ino
+            for path, text in {'scrape.yml': 'new', 'sub/a.yml': 'new', 'sub/b.yml': 'b', 'was_file/c.yml': 'c'}.items():
+                os.makedirs(os.path.dirname(os.path.join(staged, path)), exist_ok=True)
+                with open(os.path.join(staged, path), 'w') as f:
+                    f.write(text)
+            subprocess.run(['bash', '-s'], input='\n'.join(deploy_production.container_files_commands(staged, target)),
+                           encoding='utf8', check=True)
+            self.assertEqual(os.stat(target).st_ino, inode)
+            self.assertFalse(os.path.exists(staged))
+            found = {}
+            for root, _, names in os.walk(target):
+                for name in names:
+                    with open(os.path.join(root, name)) as f:
+                        found[os.path.relpath(os.path.join(root, name), target)] = f.read()
+            self.assertEqual(found, {'scrape.yml': 'new', 'sub/a.yml': 'new', 'sub/b.yml': 'b', 'was_file/c.yml': 'c'})
+            self.assertFalse(os.path.exists(os.path.join(target, 'gone_dir')))
+
+    def test_files_first_copy(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            target, staged = os.path.join(tmp, 'c'), os.path.join(tmp, 'c.new')
+            os.makedirs(staged)
+            with open(os.path.join(staged, 'scrape.yml'), 'w') as f:
+                f.write('new')
+            subprocess.run(['bash', '-s'], input='\n'.join(deploy_production.container_files_commands(staged, target)),
+                           encoding='utf8', check=True)
+            self.assertEqual(os.listdir(target), ['scrape.yml'])
 
     def test_missing_files_dir(self) -> None:
         config = config_with({**VM, 'files': {'no-such-dir': '/config'}})

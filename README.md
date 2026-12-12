@@ -269,7 +269,7 @@ language). Example (the metrics project):
 | `environment` | Variables, an object of strings. |
 | `env_files` | `true`: the project's env files (`env.base` + `env.dev` / `env.prod`) too — secrets included; default `false`. |
 | `volumes` | Persistent data: name → path in the container. Dev: the docker volume `<project>-<name>-<volume>`; production: the host directory `/app/<project>/<name>/<volume>` (made by `deployprod`, never emptied; back it up yourself). |
-| `files` | Project directories mounted read-only: `"dir"` → path in the container. Dev mounts them directly; `deployprod` copies them to `/app/<project>/<name>/files/<dir>` and swaps them in atomically. The container is not restarted: it must re-read them itself. |
+| `files` | Project directories mounted read-only: `"dir"` → path in the container. Dev mounts them directly; `deployprod` copies them to `/app/<project>/<name>/files/<dir>` and renames each file into that directory (atomic per file, stale ones removed); the directory itself is never replaced, since the running container's bind mount holds it. The container is not restarted: it must re-read them itself. |
 | `port` | Its internal HTTP port. Never published or routed by the proxy. |
 | `url_env` | With `port`: the backends (and celery) get `http://<project>-<name>:<port>` in this variable. |
 | `stop_grace_period` | Time between SIGTERM and SIGKILL, e.g. `"30s"`. |
