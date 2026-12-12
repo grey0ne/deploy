@@ -1,0 +1,54 @@
+"""The old versions of the images in ghcr.io (scripts/registry_cleanup.py).
+
+Run from the project root: python3.15 -m unittest discover deploy/tests
+"""
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+os.environ.setdefault('PROJECT_NAME', 'demo')
+os.environ.setdefault('PROJECT_DOMAIN', 'demo.example.com')
+
+from scripts.registry_cleanup import Version, plan  # noqa: E402
+
+
+def image(n: int, tags: list[str] | None = None) -> tuple[list[Version], dict[str, list[str]]]:
+    """An index (deploy n) with its platform manifest and attestation, as ghcr lists them."""
+    day = f'2026-12-{n:02d}T00:00:00Z'
+    index, platform, attestation = f'sha256:i{n}', f'sha256:p{n}', f'sha256:a{n}'
+    return ([Version(n * 10, index, day, tags or []), Version(n * 10 + 1, platform, day), Version(n * 10 + 2, attestation, day)],
+            {index: [platform, attestation], platform: [], attestation: []})
+
+
+class PlanTest(unittest.TestCase):
+    def build(self, count: int) -> tuple[list[Version], dict[str, list[str]]]:
+        versions: list[Version] = []
+        children: dict[str, list[str]] = {}
+        for n in range(1, count + 1):
+            v, c = image(n, ['latest'] if n == count else None)
+            versions += v
+            children |= c
+        return versions, children
+
+    def test_keeps_the_newest_with_their_children(self) -> None:
+        versions, children = self.build(5)
+        doomed = {v.digest for v in plan(versions, children, keep=2)}
+        self.assertEqual(doomed, {f'sha256:{k}{n}' for n in (1, 2, 3) for k in 'ipa'})
+
+    def test_tagged_and_few_kept(self) -> None:
+        versions, children = self.build(3)
+        self.assertEqual(plan(versions, children, keep=5), [])
+        # An old tagged image stays, whatever its age.
+        versions[0].tags = ['v1']
+        doomed = {v.digest for v in plan(versions, children, keep=1)}
+        self.assertEqual(doomed, {'sha256:i2', 'sha256:p2', 'sha256:a2'})
+
+    def test_single_manifests(self) -> None:
+        versions = [Version(i, f'sha256:m{i}', f'2026-12-{i:02d}T00:00:00Z') for i in range(1, 6)]
+        doomed = plan(versions, {v.digest: [] for v in versions}, keep=3)
+        self.assertEqual([v.digest for v in doomed], ['sha256:m1', 'sha256:m2'])
+
+
+if __name__ == '__main__':
+    unittest.main()

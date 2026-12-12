@@ -132,6 +132,9 @@ COMMANDS: tuple[Command, ...] = (
     command('removeprod', 'Remove the project runtime from the server (stack, proxy sites, env files, images); '
             'keeps the database, S3 and backend_data: dc removeprod [--yes]',
             'scripts.remove_production:remove_production', group='Production', env='prod'),
+    command('cleanregistry', 'Delete the old versions of the project\'s images in ghcr.io, keeping the newest 10 '
+            '(deployprod does it too): dc cleanregistry [--dry-run] [--keep N]',
+            'scripts.registry_cleanup:cleanregistry', group='Production', env='prod'),
     command('certprod','Check that the production domains serve valid certificates (the proxy issues them)',
             f'{OPS}:check_prod_https', group='Production', env='prod', takes_args=False),
     command('initprod prod_setup production_setup', 'Set up Docker and the balancer on the server',

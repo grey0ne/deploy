@@ -192,6 +192,10 @@ sends only `packages` to the build.
 image's Go) over the tracked `.go` files of `go_backend/`, except `vendor/` and `testdata/`. Fix with
 `cd go_backend && gofmt -w .` and commit.
 
+`deployprod` deletes the old versions of the project's images in ghcr.io, keeping the newest 10
+(`dc cleanregistry [--dry-run] [--keep N]` does it alone); `REGISTRY_PASSWORD` needs the
+`delete:packages` scope for it.
+
 The Go Dockerfiles are generated into `deploy/compose/generated/Dockerfile.go{dev,prod}` (build
 context `go_backend/`). Dev: the source is mounted at `/app/src` and rebuilt by `air` on every
 change, the module and build caches live in the `<name>-go-mod` / `<name>-go-cache` volumes.

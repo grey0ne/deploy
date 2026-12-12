@@ -14,6 +14,7 @@ from scripts.compose.services import (
     PROD_PROXY_SITES_DIR, prod_container_dir, prod_container_files_dir, prod_proxy_image,
 )
 from scripts.go_format import check_go_format
+from scripts.registry_cleanup import clean_registry
 from scripts.helpers import run_command, run_remote_commands
 from scripts.paths import GO_DIR
 from scripts.printing import print_status
@@ -217,3 +218,5 @@ def deploy_production():
 
     update_prod_proxy()
     check_prod_https()
+    # The previous images stay in the registry: keep the newest few (never fatal).
+    clean_registry()

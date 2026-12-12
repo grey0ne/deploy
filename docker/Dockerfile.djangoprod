@@ -4,14 +4,18 @@ FROM ${PYTHON_IMAGE}
 
 ENV PYTHONUNBUFFERED=1
 ENV POETRY_VIRTUALENVS_CREATE=false
+ENV PIP_ROOT_USER_ACTION=ignore
 
 WORKDIR /app
 COPY install-dependencies.sh /app/
 RUN apt-get update && bash /app/install-dependencies.sh && rm -rf /var/lib/apt/lists/*
-COPY pyproject.toml /app/
 
-RUN python -mpip install --upgrade pip --root-user-action=ignore
-RUN python -mpip install poetry --root-user-action=ignore && poetry install --only main
+# The caches of pip and poetry stay in a BuildKit cache mount, never in the image (they are what
+# would be pushed with every change of the dependencies). poetry is a layer of its own: a change
+# of pyproject.toml rebuilds and pushes only the dependencies' layer.
+RUN --mount=type=cache,target=/root/.cache python -m pip install --upgrade pip poetry
+COPY pyproject.toml /app/
+RUN --mount=type=cache,target=/root/.cache poetry install --only main
 
 COPY . /app/src
 WORKDIR /app/src
