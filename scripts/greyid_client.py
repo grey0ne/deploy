@@ -8,8 +8,12 @@ admin API of Grey ID (``POST /api/clients``, bearer token ``GREYID_ADMIN_TOKEN``
 deploy.json ``greyid.redirect_paths``. The client id and the secret (shown by Grey ID only once)
 are written into env.prod; ``deployprod`` then hands them to the containers.
 
+``greyiddevclient`` does the same for development: the client ``PROJECT_NAME_dev`` with the
+redirect URIs on the dev domain (PROJECT_DOMAIN of env.dev), written into env.dev. The token is
+read from ~/environment/env.deploy directly (dev commands never load it into the environment).
+
 An existing client is never touched: its secret cannot be read back, only rotated by hand at
-https://id.grey.one/admin/.
+https://id.grey.one/admin/. The secret is never printed.
 """
 import json
 import os
@@ -21,7 +25,7 @@ from scripts.constants import project_env
 from scripts.deploy_config import GreyIDConfig, get_deploy_config
 from scripts.env_files import parse_env_file
 from scripts.helpers import save_env_option
-from scripts.paths import DEPLOY_ENV_FILE, PROD_ENV_FILE
+from scripts.paths import DEPLOY_ENV_FILE, DEV_ENV_FILE, PROD_ENV_FILE
 from scripts.printing import print_error, print_status, print_warning
 
 DEFAULT_API_URL = 'https://id.grey.one'
@@ -43,11 +47,11 @@ def uses_greyid(config: GreyIDConfig, prod_env: dict[str, str]) -> bool:
     return 'GREYID_CLIENT_ID' in prod_env
 
 
-def client_request(project_name: str, domain: str, config: GreyIDConfig) -> dict:
+def client_request(project_name: str, domain: str, config: GreyIDConfig, name: str | None = None) -> dict:
     base = f'https://{domain}'
     return {
         'client_id': project_name,
-        'name': project_name,
+        'name': name or project_name,
         'redirect_uris': [base + path for path in config.redirect_paths],
         'post_logout_redirect_uris': [base + '/'],
     }
@@ -83,35 +87,43 @@ def ensure_client(
     token: str,
     api_url: str,
     save=save_env_option,
+    client_name: str | None = None,
+    env_name: str = 'env.prod',
+    uses: bool | None = None,
 ) -> Result:
-    """Create the client unless the project does not use Grey ID or already has its secret."""
-    if not uses_greyid(config, prod_env):
-        return Result(False, 'The project does not use Grey ID (no GREYID_CLIENT_ID in env.prod): skipped')
+    """Create the client ``project_name`` unless the project does not use Grey ID or the env file
+    (``prod_env``: the values of ``env_name``) already has its secret."""
+    if not (uses if uses is not None else uses_greyid(config, prod_env)):
+        return Result(False, f'The project does not use Grey ID (no GREYID_CLIENT_ID in {env_name}): skipped')
     if prod_env.get('GREYID_CLIENT_SECRET'):
-        return Result(False, 'GREYID_CLIENT_SECRET is already in env.prod: the Grey ID client is not touched')
+        return Result(False, f'GREYID_CLIENT_SECRET is already in {env_name}: the Grey ID client is not touched')
     if not token:
         raise GreyIDClientError(
             f'GREYID_ADMIN_TOKEN is not set in {DEPLOY_ENV_FILE}. Create one in the greyid project: '
             '`pc execprod api-token create deploy`, then add GREYID_ADMIN_TOKEN=<token> to that file'
         )
-    payload = client_request(project_name, domain, config)
+    payload = client_request(project_name, domain, config, client_name)
     status, body = post_client(api_url, token, payload)
     if status == 201 and body.get('client_secret'):
         save('GREYID_CLIENT_ID', str(body.get('client_id') or project_name), create=True)
         save('GREYID_CLIENT_SECRET', str(body['client_secret']), create=True)
         return Result(True, f'Grey ID client {project_name} created (redirect URIs: '
-                            f'{", ".join(payload["redirect_uris"])}); GREYID_CLIENT_ID and GREYID_CLIENT_SECRET written to env.prod')
+                            f'{", ".join(payload["redirect_uris"])}); GREYID_CLIENT_ID and GREYID_CLIENT_SECRET written to {env_name}')
     description = body.get('error_description') or body.get('error') or 'no details'
     if status == 409:
         raise GreyIDClientError(
             f'The Grey ID client {project_name} already exists and its secret cannot be read back. '
-            f'Rotate the secret at {api_url.rstrip("/")}/admin/clients/{project_name} and put it into env.prod as '
+            f'Rotate the secret at {api_url.rstrip("/")}/admin/clients/{project_name} and put it into {env_name} as '
             'GREYID_CLIENT_SECRET (GREYID_CLIENT_ID=' + project_name + ')'
         )
     if status == 401:
         raise GreyIDClientError(f'Grey ID rejected GREYID_ADMIN_TOKEN ({description}): create a new token with '
                                 '`pc execprod api-token create <name>` in the greyid project')
     raise GreyIDClientError(f'Grey ID answered {status}: {description}')
+
+
+def dev_client_id(project_name: str) -> str:
+    return f'{project_name}_dev'
 
 
 def ensure_project_client() -> Result:
@@ -124,6 +136,46 @@ def ensure_project_client() -> Result:
         token=os.environ.get('GREYID_ADMIN_TOKEN', ''),
         api_url=os.environ.get('GREYID_API_URL') or DEFAULT_API_URL,
     )
+
+
+def _env_values(path: str) -> dict[str, str]:
+    return parse_env_file(path) if os.path.exists(path) else {}
+
+
+def ensure_dev_client() -> Result:
+    """ensure_client for development: `<name>_dev` on the dev domain, written into env.dev. The
+    project uses Grey ID when deploy.json says so or env.dev or env.prod has GREYID_CLIENT_ID."""
+    config = get_deploy_config().greyid
+    dev_env = _env_values(DEV_ENV_FILE)
+    uses = config.enabled if config.enabled is not None else (
+        'GREYID_CLIENT_ID' in dev_env or 'GREYID_CLIENT_ID' in _env_values(PROD_ENV_FILE))
+    name = project_env.project_name
+    return ensure_client(
+        project_name=dev_client_id(name),
+        client_name=f'{name} (dev)',
+        domain=project_env.project_domain,
+        config=config,
+        prod_env=dev_env,
+        token=_env_values(DEPLOY_ENV_FILE).get('GREYID_ADMIN_TOKEN', ''),
+        api_url=os.environ.get('GREYID_API_URL') or DEFAULT_API_URL,
+        save=lambda key, value, create=False: save_env_option(key, value, DEV_ENV_FILE, create=create),
+        env_name='env.dev',
+        uses=uses,
+    )
+
+
+def _run(ensure) -> None:
+    try:
+        result = ensure()
+    except GreyIDClientError as e:
+        print_error(str(e))
+        raise SystemExit(1) from e
+    (print_status if result.created else print_warning)(result.message)
+
+
+def greyiddevclient() -> None:
+    """dc greyiddevclient"""
+    _run(ensure_dev_client)
 
 
 def greyidclient() -> None:

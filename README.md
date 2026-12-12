@@ -375,6 +375,7 @@ Data:
 | Command | What it does |
 |---|---|
 | `dumpdev`, `restoredev` | The project's database in the shared dev Postgres to / from `backup/<project>dev.sql`. |
+| `greyiddevclient` | The dev OAuth client at Grey ID: when the project uses Grey ID (deploy.json `greyid.enabled`, else a `GREYID_CLIENT_ID` line in `env.dev` or `env.prod`) and `env.dev` has no `GREYID_CLIENT_SECRET`, creates `PROJECT_NAME_dev` (named "PROJECT_NAME (dev)") with the redirect URIs on the dev `PROJECT_DOMAIN` + `greyid.redirect_paths` and writes `GREYID_CLIENT_ID` / `GREYID_CLIENT_SECRET` into `env.dev`; the token `GREYID_ADMIN_TOKEN` is read from `~/environment/env.deploy`. The secret is never printed; recreate the dev containers (`pc up`) to use it. |
 | `load_fixtures` | Dev data from `fixtures/*.json` (or the named files) through every backend that implements loading (see *Fixtures*); says which ones do not. |
 | `shared` | docker compose of the shared dev Postgres and MinIO: `dc shared logs -f postgres`. |
 | `dumpprod`, `restoreprod <db> <file>` | Production Postgres to `backup/<project>.sql` / from a file. |

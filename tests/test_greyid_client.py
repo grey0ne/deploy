@@ -12,6 +12,10 @@ os.environ.setdefault('PROJECT_NAME', 'demo')
 os.environ.setdefault('PROJECT_DOMAIN', 'demo.example.com')
 
 from scripts.deploy_config import DeployConfigError, GreyIDConfig, _parse_greyid  # noqa: E402
+from unittest import mock  # noqa: E402
+import tempfile  # noqa: E402
+
+from scripts import greyid_client  # noqa: E402
 from scripts.greyid_client import GreyIDClientError, ensure_client, uses_greyid  # noqa: E402
 
 TOKEN = 'admin-token'
@@ -126,6 +130,39 @@ class EnsureClientTest(unittest.TestCase):
         with self.assertRaisesRegex(GreyIDClientError, 'already exists.*/admin/clients/money'):
             self.ensure({'GREYID_CLIENT_ID': ''})
         self.assertEqual(self.saved, {})
+
+    def test_dev_client(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            dev, prod, deploy = (os.path.join(d, n) for n in ('env.dev', 'env.prod', 'env.deploy'))
+            with open(dev, 'w', encoding='utf-8') as f:
+                f.write('PROJECT_DOMAIN=dev.demo.example.com\nGREYID_CLIENT_ID=\nGREYID_CLIENT_SECRET=\n')
+            with open(deploy, 'w', encoding='utf-8') as f:
+                f.write(f'GREYID_ADMIN_TOKEN={TOKEN}\n')
+            env = {'GREYID_API_URL': self.url}
+            with mock.patch.object(greyid_client, 'DEV_ENV_FILE', dev), \
+                    mock.patch.object(greyid_client, 'PROD_ENV_FILE', prod), \
+                    mock.patch.object(greyid_client, 'DEPLOY_ENV_FILE', deploy), \
+                    mock.patch.object(greyid_client.project_env, 'project_domain', 'dev.demo.example.com'), \
+                    mock.patch.object(greyid_client, 'get_deploy_config', return_value=mock.Mock(greyid=GreyIDConfig())), \
+                    mock.patch.dict(os.environ, env), \
+                    mock.patch('builtins.print') as printed:
+                result = greyid_client.ensure_dev_client()
+                self.assertTrue(result.created)
+                self.assertIn('env.dev', result.message)
+                self.assertFalse(greyid_client.ensure_dev_client().created)  # the secret is there now
+                greyid_client.greyiddevclient()
+            with open(dev, encoding='utf-8') as f:
+                text = f.read()
+            self.assertIn('GREYID_CLIENT_ID=demo_dev\n', text)
+            self.assertIn('GREYID_CLIENT_SECRET=secret-demo_dev\n', text)
+            self.assertFalse(os.path.exists(prod))
+            self.assertNotIn('secret-demo_dev', repr(printed.call_args_list))
+            self.assertNotIn('secret-demo_dev', result.message)
+        self.assertEqual(FakeGreyID.requests[0], {
+            'client_id': 'demo_dev', 'name': 'demo (dev)',
+            'redirect_uris': ['https://dev.demo.example.com/complete/greyid/'],
+            'post_logout_redirect_uris': ['https://dev.demo.example.com/'],
+        })
 
     def test_unreachable(self) -> None:
         with self.assertRaisesRegex(GreyIDClientError, 'unreachable'):

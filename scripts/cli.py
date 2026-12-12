@@ -82,6 +82,10 @@ COMMANDS: tuple[Command, ...] = (
             compose=True),
     command('load_fixtures', 'Dev data from fixtures/*.json (or the named files) through the backends: dc load_fixtures [file.json ...]',
             f'{DEV}:load_fixtures', compose=True),
+    command('greyiddevclient', "The dev OAuth client at Grey ID (PROJECT_NAME_dev on the dev domain, redirect URIs from "
+            'deploy.json greyid) when env.dev has no GREYID_CLIENT_SECRET; writes GREYID_CLIENT_ID/SECRET into env.dev '
+            '(never prints the secret)', 'scripts.greyid_client:greyiddevclient',
+            takes_args=False),
     command('test', 'Tests in each backend container (pytest, go test ./...)', f'{DEV}:test', compose=True),
     command('generatetypes', 'OpenAPI types into nextjs_frontend/api/apiTypes.ts', f'{DEV}:generatetypes',
             compose=True, requires='nextjs'),
