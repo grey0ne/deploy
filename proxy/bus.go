@@ -3,10 +3,12 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -88,6 +90,9 @@ func (b *Bus) Update(clients []*BusClient) {
 		byHash[client.TokenHash] = client
 	}
 	b.mu.Lock()
+	if listed, before := clientList(byHash), clientList(b.clients); listed != before {
+		slog.Info("bus: clients", "count", len(byHash), "clients", listed, "before", before)
+	}
 	b.clients = byHash
 	var stale []*busConn
 	for conn := range b.conns {
@@ -115,16 +120,41 @@ func (b *Bus) Close() {
 	}
 }
 
-func (b *Bus) authenticate(r *http.Request) *BusClient {
-	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	if !ok || len(token) < busClientTokenMinLen {
-		return nil
+// clientList: "name:hash-prefix" of every client, sorted, for the logs (b.mu held or not shared).
+func clientList(clients map[[32]byte]*BusClient) string {
+	names := make([]string, 0, len(clients))
+	for hash, client := range clients {
+		names = append(names, client.Name+":"+hashPrefix(hash))
+	}
+	sort.Strings(names)
+	return strings.Join(names, " ")
+}
+
+// hashPrefix: the first 8 hex digits of a token's SHA-256, enough to tell tokens apart in the
+// logs, nothing about the token itself.
+func hashPrefix(hash [32]byte) string { return hex.EncodeToString(hash[:4]) }
+
+// authenticate: the client of the request's token, or nil and why (for the log; never the token).
+func (b *Bus) authenticate(r *http.Request) (*BusClient, []any) {
+	header := r.Header.Get("Authorization")
+	token, ok := strings.CutPrefix(header, "Bearer ")
+	switch {
+	case header == "":
+		return nil, []any{"reason", "no Authorization header"}
+	case !ok:
+		return nil, []any{"reason", "Authorization is not a Bearer token"}
+	case len(token) < busClientTokenMinLen:
+		return nil, []any{"reason", "token too short", "length", len(token)}
 	}
 	// Looked up by the hash of the token: comparing hashes leaks nothing about the token.
 	hash := sha256.Sum256([]byte(token))
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.clients[hash]
+	if client := b.clients[hash]; client != nil {
+		return client, nil
+	}
+	return nil, []any{"reason", "unknown token", "token_sha256", hashPrefix(hash), "length", len(token),
+		"known", clientList(b.clients)}
 }
 
 func (b *Bus) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -132,9 +162,9 @@ func (b *Bus) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	client := b.authenticate(r)
+	client, why := b.authenticate(r)
 	if client == nil {
-		slog.Warn("bus: rejected connection", "remote", r.RemoteAddr)
+		slog.Warn("bus: rejected connection", append([]any{"remote", r.RemoteAddr}, why...)...)
 		http.Error(w, "unknown bus token", http.StatusUnauthorized)
 		return
 	}
@@ -150,7 +180,7 @@ func (b *Bus) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	b.mu.Lock()
 	b.conns[conn] = struct{}{}
 	b.mu.Unlock()
-	slog.Info("bus: connected", "client", client.Name, "remote", r.RemoteAddr)
+	slog.Info("bus: connected", "client", client.Name, "token_sha256", hashPrefix(client.TokenHash), "remote", r.RemoteAddr)
 
 	go conn.writeLoop(ctx)
 	go conn.pingLoop(ctx)

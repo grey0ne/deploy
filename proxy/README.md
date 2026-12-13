@@ -112,6 +112,10 @@ bus:
   (re)connect a client resyncs what it may have missed.
 - A reload that removes a client or changes its token or grants closes its connections (4001);
   unchanged clients keep theirs. The proxy pings every 30 s.
+- Logs: every connection with its client and the first 8 hex digits of its token's SHA-256; every
+  rejection with the reason (no header, not Bearer, too short, unknown token with its hash prefix
+  and the known clients as `name:prefix`); every change of the set of clients on a reload. Never
+  the token itself.
 
 ## Reloads
 

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -275,5 +276,36 @@ func TestBusSlowSubscriberIsDisconnected(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatal("the slow subscriber was not disconnected")
 		}
+	}
+}
+
+// A rejection says why (for the logs) and never contains the token.
+func TestBusRejectionReasons(t *testing.T) {
+	bus, _ := newTestBus(t)
+	for header, want := range map[string]string{
+		"":                          "no Authorization header",
+		"Basic x":                   "not a Bearer token",
+		"Bearer short":              "token too short",
+		"Bearer " + tokenMail + "x": "unknown token",
+	} {
+		r := httptest.NewRequest("GET", BusPath, nil)
+		if header != "" {
+			r.Header.Set("Authorization", header)
+		}
+		client, why := bus.authenticate(r)
+		text := fmt.Sprint(why...)
+		if client != nil || !strings.Contains(text, want) || strings.Contains(text, tokenMail) {
+			t.Errorf("%q: %v %s", header, client, text)
+		}
+	}
+	r := httptest.NewRequest("GET", BusPath, nil)
+	r.Header.Set("Authorization", "Bearer "+tokenMail+"x")
+	_, why := bus.authenticate(r)
+	if text := fmt.Sprint(why...); !strings.Contains(text, "greymail:"+tokenHash(tokenMail)[:8]) {
+		t.Errorf("known clients missing: %s", text)
+	}
+	r.Header.Set("Authorization", "Bearer "+tokenMail)
+	if client, _ := bus.authenticate(r); client == nil || client.Name != "greymail" {
+		t.Errorf("valid token: %v", client)
 	}
 }
