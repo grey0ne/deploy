@@ -214,7 +214,8 @@ def deploy_production():
 
     run_backend_migrations(config)
 
-    update_swarm(f'{project_env.prod_app_path}/prod.yml', project_env.project_name, f'{get_docker_image_prefix()}-')
+    # prune: a component dropped from deploy.json (e.g. the old backend after a rewrite) leaves the stack.
+    update_swarm(f'{project_env.prod_app_path}/prod.yml', project_env.project_name, f'{get_docker_image_prefix()}-', prune=True)
 
     update_prod_proxy()
     check_prod_https()
