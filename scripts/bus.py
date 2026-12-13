@@ -19,10 +19,18 @@ TOKEN_VAR = 'BUS_TOKEN'
 
 
 def ensure_token(env_file: str) -> str:
-    """BUS_TOKEN of the loaded environment, generated into the env file when it has none."""
+    """BUS_TOKEN of the loaded environment, else of the env file itself; generated into the file
+    only when the file has none. A token the file has is never replaced: the running containers
+    and the balancer's config use it (a new one would lock them out until the next config upload)."""
     token = os.environ.get(TOKEN_VAR, '')
     if token:
         return token
+    from scripts.env_files import parse_env_file
+    if os.path.isfile(env_file):
+        token = parse_env_file(env_file).get(TOKEN_VAR, '')
+        if token:
+            os.environ[TOKEN_VAR] = token
+            return token
     from scripts.helpers import save_env_option
     from scripts.printing import print_status
     token = secrets.token_urlsafe(32)

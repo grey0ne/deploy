@@ -16,6 +16,7 @@ os.environ.setdefault('PROJECT_NAME', 'demo')
 os.environ.setdefault('PROJECT_DOMAIN', 'demo.example.com')
 
 from scripts import commands, deploy_production, proxy_image  # noqa: E402
+from scripts.deploy_config import DeployConfig  # noqa: E402
 from scripts.errors import EnvConfigError  # noqa: E402
 from scripts.nextjs_image import FINGERPRINT_LABEL  # noqa: E402
 
@@ -123,6 +124,14 @@ class BuildAndPushTest(unittest.TestCase):
 
 
 class DeployOrderTest(unittest.TestCase):
+    """deploy_production() itself, with a fixed config: never the project's deploy.json, never a
+    step that reads or writes the project (gofmt of its sources, its env files: BUS_TOKEN)."""
+
+    def setUp(self) -> None:
+        patcher = mock.patch.object(deploy_production, 'get_deploy_config', return_value=DeployConfig())
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_plan_before_version_bump(self) -> None:
         calls: list[str] = []
         plan = proxy_image.ProxyPlan(IMAGE, 'fp', False, 'unchanged')

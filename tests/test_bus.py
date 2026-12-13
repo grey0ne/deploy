@@ -58,6 +58,18 @@ class SectionTest(unittest.TestCase):
             self.assertEqual(env.read(), f'A=1\n{bus.TOKEN_VAR}={token}\n')
 
 
+class TokenKeptTest(unittest.TestCase):
+    def test_a_token_in_the_file_is_never_replaced(self) -> None:
+        """Not loaded into the environment (a test, another command): the file's token stays."""
+        with tempfile.NamedTemporaryFile('w', suffix='.env', delete=False) as f:
+            f.write('A=1\nBUS_TOKEN=kept-token-0123456789abcdef0123456789\n')
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop(bus.TOKEN_VAR, None)
+            self.assertEqual(bus.ensure_token(f.name), 'kept-token-0123456789abcdef0123456789')
+        with open(f.name, encoding='utf-8') as env:
+            self.assertEqual(env.read(), 'A=1\nBUS_TOKEN=kept-token-0123456789abcdef0123456789\n')
+
+
 class ComposeTest(unittest.TestCase):
     def test_backends_get_the_url(self) -> None:
         for compose in (services.build_dev_compose(GO_BUS), services.build_prod_compose(GO_BUS, go_image='img')):
