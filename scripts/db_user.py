@@ -151,12 +151,20 @@ FROM pg_database WHERE datname = current_database();
 """
 
 
-def remote_psql_command(host: str, port: str | int, admin_user: str, admin_database: str) -> str:
-    """Shell command on the server: the admin password is the first line of stdin, the script follows."""
+def remote_psql_command(
+    host: str, port: str | int, admin_user: str, admin_database: str,
+    *, env: dict[str, str] | None = None, psql_args: list[str] | None = None,
+) -> str:
+    """Shell command on the server: the admin password is the first line of stdin, the script follows.
+
+    ``env``: more variables of the psql container (not secrets: they are on the command line).
+    """
+    extra_env = ''.join(f' -e {shlex.quote(f"{key}={value}")}' for key, value in (env or {}).items())
+    extra_args = ''.join(' ' + shlex.quote(arg) for arg in (psql_args or []))
     psql = (
-        f'docker run --rm -i -e PGPASSWORD -e PGSSLMODE=require {POSTGRES_IMAGE} '
+        f'docker run --rm -i -e PGPASSWORD -e PGSSLMODE=require{extra_env} {POSTGRES_IMAGE} '
         f'psql -X -h {shlex.quote(host)} -p {shlex.quote(str(port))} '
-        f'-U {shlex.quote(admin_user)} -d {shlex.quote(admin_database)}'
+        f'-U {shlex.quote(admin_user)} -d {shlex.quote(admin_database)}{extra_args}'
     )
     return f'read -r PGPASSWORD && export PGPASSWORD && exec {psql}'
 

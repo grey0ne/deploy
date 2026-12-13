@@ -408,6 +408,8 @@ Data:
 | `load_fixtures` | Dev data from `fixtures/*.json` (or the named files) through every backend that implements loading (see *Fixtures*); says which ones do not. |
 | `shared` | docker compose of the shared dev Postgres and MinIO: `pc shared logs -f postgres`. |
 | `dumpprod`, `restoreprod <db> <file>` | Production Postgres to `backup/<project>.sql` / from a file. |
+| `sqlprod [--db <database>] [--csv] ["<SQL>"]` | Read-only SQL in the production cluster as its admin (`doadmin`, credentials from the DigitalOcean API, never stored), so every role, database and session is visible: `pg_stat_activity`, locks, sizes, `pg_stat_statements`, any project's tables (`--db`; default `DATABASE_NAME`). The SQL is the argument or stdin (`pc sqlprod < query.sql`); psql runs on the server with `ON_ERROR_STOP` (an error exits 3), `--csv` for machine-readable output. Every session is read only with a 30 s statement timeout — a guard against mistakes, not a boundary: change data through migrations or `pc dbuser`, never here. |
+| `dbconnections [--csv]` | Who holds the production cluster's connection slots: `max_connections` and the reserved ones, each login role's connections (and applications) against its `CONNECTION LIMIT`, sessions in a transaction or a query for over a minute, the DigitalOcean connection pools (PgBouncer). Start here when a project cannot connect (`too many connections`, `remaining connection slots are reserved`). |
 | `s3backupdev`, `s3restoredev`, `s3backupprod`, `s3restoreprod`, `s3createdevbucket` | S3 files to / from a local directory; create the dev bucket. |
 
 Production:

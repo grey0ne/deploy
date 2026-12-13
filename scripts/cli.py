@@ -115,6 +115,12 @@ COMMANDS: tuple[Command, ...] = (
     command('dumpprod', 'Production Postgres to backup/<project>.sql', f'{PROD}:dumpprod', group='Data', env='prod'),
     command('restoreprod', 'Production Postgres from a dump: pc restoreprod <database> <file>',
             f'{PROD}:restoreprod', group='Data', env='prod'),
+    command('sqlprod', 'Read-only SQL in the production cluster as its admin (every role and database visible): '
+            'pc sqlprod [--db <database>] [--csv] "<SQL>" or the SQL on stdin; default database: DATABASE_NAME',
+            'scripts.cluster_sql:sqlprod', group='Data', env='prod'),
+    command('dbconnections', "Who holds the production cluster's connection slots: max_connections, each role's "
+            'connections against its CONNECTION LIMIT, long transactions, DigitalOcean pools [--csv]',
+            'scripts.cluster_sql:dbconnections', group='Data', env='prod'),
     command('s3backupdev', 'Dev S3 files to a local directory', f'{OPS}:create_s3_dev_backup', group='Data',
             takes_args=False),
     command('s3restoredev', 'Local S3 backup to the dev S3', f'{OPS}:restore_s3_dev_backup', group='Data',
