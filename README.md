@@ -185,7 +185,7 @@ sends only `packages` to the build.
 | `paths` | First path segments the proxy routes to the Go HTTP server, which listens on port 8080; default `api`, `health`. |
 | `main` | Main package built into the binary, relative to `go_backend/`; default `./cmd/server`. |
 | `ports` | Raw TCP ports served by the binary itself instead of HTTP through the proxy (SMTP, IMAP, …): `25` or `"2525:25"` (`published:target`). Dev publishes them on the host, production on the node in host mode (the server sees the real client addresses). `80` and `443` belong to the balancer. |
-| `migrate_command` | Run by `pc migrate` and on `deployprod`. `app` is the binary: in production `/usr/local/bin/app`, in dev `go run <main>` on the mounted source, e.g. `"app migrate"`. |
+| `migrate_command` | Run by `pc migrate` and on `deployprod`. `app` is the binary: in production `/usr/local/bin/app`, in dev `go run <main>` on the mounted source, e.g. `"app migrate"`. With go_utils `db.Service` it is the only place migrations run in production (`serve` refuses pending ones); the dev container gets `DATABASE_MIGRATE_ON_START=true`, so dev `serve` applies them itself. |
 | `tls_certs` | Mount the certificate of `PROJECT_DOMAIN` read-only at `/certs` for TLS on the `ports`. Dev: the dev balancer certificate (`TLS_CERT_FILE`, `TLS_KEY_FILE`). Production: the Let's Encrypt cache of the proxy (`TLS_ACME_CACHE_DIR`, `TLS_DOMAIN`): the file named after the domain holds the private key and the certificate chain, renewed by the proxy; the binary should reread it (e.g. on every handshake or periodically). |
 
 `deployprod` refuses unformatted Go code before it bumps the version: `gofmt -l` (of the build

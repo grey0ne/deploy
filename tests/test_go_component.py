@@ -95,6 +95,7 @@ class GoComposeTest(unittest.TestCase):
         self.assertEqual(service['ports'], ['25:25', '993:993'])
         self.assertIn(f'{services.project_env.ssl_certs_dir}:/certs:ro', service['volumes'])
         self.assertEqual(service['environment'], {
+            'DATABASE_MIGRATE_ON_START': 'true',
             'TLS_CERT_FILE': '/certs/demo.crt', 'TLS_KEY_FILE': '/certs/demo.key',
         })
 
@@ -106,7 +107,7 @@ class GoComposeTest(unittest.TestCase):
         self.assertNotIn('postgres', compose['services'])
         self.assertNotIn('postgres-data', compose['volumes'])
         self.assertNotIn('ports', compose['services']['go'])
-        self.assertNotIn('environment', compose['services']['go'])
+        self.assertEqual(compose['services']['go']['environment'], {'DATABASE_MIGRATE_ON_START': 'true'})
         self.assertEqual(compose['volumes']['go-mod'], {'driver': 'local', 'name': 'demo-go-mod'})
 
     def test_prod_service(self) -> None:
@@ -188,3 +189,13 @@ class GoDevCommandTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class MigrateOnStartTest(unittest.TestCase):
+    def test_dev_only(self) -> None:
+        dev = services.dev_go_service(GO_NEXTJS)
+        self.assertEqual(dev['environment']['DATABASE_MIGRATE_ON_START'], 'true')
+        self.assertIn('TLS_CERT_FILE', ' '.join(dev['environment']))
+        prod = services.build_prod_compose(GO_NEXTJS, go_image='img')
+        go = next(s for name, s in prod['services'].items() if name.endswith('-go'))
+        self.assertNotIn('DATABASE_MIGRATE_ON_START', go.get('environment', {}))

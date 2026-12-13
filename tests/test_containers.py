@@ -88,7 +88,7 @@ class ContainerComposeTest(unittest.TestCase):
         self.assertEqual(compose['volumes']['demo-victoriametrics-data'],
                          {'driver': 'local', 'name': 'demo-victoriametrics-data'})
         self.assertEqual(compose['services']['go']['environment'],
-                         {'VICTORIAMETRICS_URL': 'http://demo-victoriametrics:8428'})
+                         {'DATABASE_MIGRATE_ON_START': 'true', 'VICTORIAMETRICS_URL': 'http://demo-victoriametrics:8428'})
 
     def test_prod(self) -> None:
         compose = services.build_prod_compose(config_with({**VM, 'env_files': True}), go_image='img')

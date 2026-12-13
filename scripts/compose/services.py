@@ -141,12 +141,15 @@ def dev_go_service(config: DeployConfig) -> dict:
             'go-mod:/go/pkg/mod',
         ],
         'networks': ['app', 'devnet'],
+        # go_utils db.Service: dev has no migrate step, so `serve` applies the migrations itself
+        # (production: deployprod runs go.migrate_command, serve refuses an outdated schema).
+        'environment': {'DATABASE_MIGRATE_ON_START': 'true'},
     }
     if go.ports:
         service['ports'] = [_dev_port(mapping) for mapping in go.ports]
     if go.tls_certs:
         service['volumes'].append(f'{project_env.ssl_certs_dir}:{GO_CERTS_MOUNT}:ro')
-        service['environment'] = _go_tls_environment(dev=True)
+        service['environment'].update(_go_tls_environment(dev=True))
     return service
 
 
