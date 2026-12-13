@@ -206,7 +206,9 @@ def ensure_dev_certs() -> bool:
 
 
 def render_dev_proxy_config() -> str:
-    return render_sites(dev_sites())
+    from scripts.bus import project_bus_section
+    from scripts.paths import DEV_ENV_FILE
+    return render_sites(dev_sites(), project_bus_section(DEV_ENV_FILE))
 
 
 def _config_path() -> str:

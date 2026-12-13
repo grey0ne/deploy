@@ -14,6 +14,7 @@ from scripts.constants import (
 )
 from scripts.compose.fastapi_image import DEV_DOCKERFILE, FASTAPI_PORT, uvicorn_command
 from scripts.compose.go_image import DEV_DOCKERFILE as GO_DEV_DOCKERFILE, DEV_SOURCE_DIR as GO_SOURCE_DIR, GO_PORT
+from scripts.bus import BUS_PORT, bus_environment
 from scripts.deploy_config import BackendName, ContainerConfig, DeployConfig, PortMapping
 
 DJANGO_PORT = 8000
@@ -34,7 +35,7 @@ CENTRIFUGO_IMAGE = 'centrifugo/centrifugo:v6.10.2'
 # Production: built locally and pushed with the project images; the name has no project in it,
 # so every project of the registry namespace refers to the same balancer image. Bump the version
 # with every change of deploy/proxy: dev rebuilds only a missing tag, deployprod rolls out a new one.
-PROXY_VERSION = '0.2.0'
+PROXY_VERSION = '0.3.0'
 DEV_PROXY_IMAGE = f'deploy-proxy:{PROXY_VERSION}'
 PROXY_DIR = os.path.join(DEPLOY_DIR, 'proxy')
 PROD_BALANCER_DIR = '/app/balancer'
@@ -451,6 +452,8 @@ def prod_container_service(container: ContainerConfig) -> dict:
 
 def _with_container_urls(service: dict, config: DeployConfig) -> dict:
     urls = container_url_environment(config)
+    if config.bus_enabled:
+        urls = {**urls, **bus_environment()}
     if urls:
         service['environment'] = {**service.get('environment', {}), **urls}
     return service
@@ -575,7 +578,7 @@ def build_dev_balancer_compose() -> dict:
                 'image': DEV_PROXY_IMAGE,
                 'build': {'context': PROXY_DIR},
                 'container_name': 'proxy',
-                'command': ['-config', '/config'],
+                'command': ['-config', '/config', '-bus', f':{BUS_PORT}'],
                 'volumes': [
                     f'{project_env.proxy_config_dir}:/config:ro',
                     f'{project_env.ssl_certs_dir}:/app/ssl:ro',
@@ -615,6 +618,8 @@ def build_prod_balancer_compose() -> dict:
                     '-config', '/config',
                     '-acme-cache', '/acme',
                     '-acme-email', project_env.acme_email,
+                    # The message bus on prodnet only: the port is not published.
+                    '-bus', f':{BUS_PORT}',
                 ],
                 'volumes': [
                     f'{PROD_PROXY_SITES_DIR}:/config:ro',

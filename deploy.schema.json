@@ -276,6 +276,18 @@
       },
       "description": "The production database (the shared managed cluster)"
     },
+    "bus": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "The message bus of the balancer: the backends get BUS_URL and BUS_TOKEN (generated into env.dev / env.prod) and may publish and subscribe to the channels PROJECT_NAME.*"
+        }
+      },
+      "description": "The message bus of the shared balancer (WebSocket on its internal port, channels per project)"
+    },
     "services": {
       "type": "object",
       "properties": {

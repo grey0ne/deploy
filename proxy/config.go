@@ -24,6 +24,7 @@ type FileConfig struct {
 	Sites        []SiteConfig        `yaml:"sites"`
 	TunnelServer *TunnelServerConfig `yaml:"tunnel_server"`
 	TunnelClient *TunnelClientConfig `yaml:"tunnel_client"`
+	Bus          *BusConfig          `yaml:"bus"`
 }
 
 // ParsedFile is a validated FileConfig.
@@ -31,6 +32,7 @@ type ParsedFile struct {
 	Sites        []Site
 	TunnelServer *TunnelServer
 	TunnelClient *TunnelClient
+	BusClients   []*BusClient
 }
 
 type SiteConfig struct {
@@ -126,6 +128,13 @@ func ParseFile(data []byte) (*ParsedFile, error) {
 			return nil, fmt.Errorf("tunnel_client: %w", err)
 		}
 		parsed.TunnelClient = client
+	}
+	if config.Bus != nil {
+		clients, err := validateBus(*config.Bus)
+		if err != nil {
+			return nil, fmt.Errorf("bus: %w", err)
+		}
+		parsed.BusClients = clients
 	}
 	return parsed, nil
 }

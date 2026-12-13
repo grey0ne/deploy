@@ -18,7 +18,7 @@ func loadDir(dir string, previous map[string]*ParsedFile, certs *CertFiles) (acc
 		return nil, nil, err
 	}
 	accepted = map[string]*ParsedFile{}
-	owners := &fileOwners{domains: map[string]string{}}
+	owners := &fileOwners{domains: map[string]string{}, busNames: map[string]string{}, busTokens: map[[32]byte]string{}}
 	accept := func(name string, file *ParsedFile) {
 		owners.add(name, file)
 		accepted[name] = file
@@ -67,11 +67,14 @@ func readFile(path string, certs *CertFiles) (*ParsedFile, error) {
 	return file, nil
 }
 
-// fileOwners records which accepted file claims every domain and the tunnel sections.
+// fileOwners records which accepted file claims every domain, the tunnel sections and every
+// bus client (its name, so its channel namespace, and its token).
 type fileOwners struct {
 	domains      map[string]string
 	tunnelServer string
 	tunnelClient string
+	busNames     map[string]string
+	busTokens    map[[32]byte]string
 }
 
 func (o *fileOwners) add(name string, file *ParsedFile) {
@@ -83,6 +86,10 @@ func (o *fileOwners) add(name string, file *ParsedFile) {
 	}
 	if file.TunnelClient != nil {
 		o.tunnelClient = name
+	}
+	for _, client := range file.BusClients {
+		o.busNames[client.Name] = name
+		o.busTokens[client.TokenHash] = name
 	}
 }
 
@@ -101,6 +108,14 @@ func (o *fileOwners) conflict(file *ParsedFile) error {
 	}
 	if file.TunnelClient != nil && o.tunnelClient != "" {
 		return fmt.Errorf("tunnel_client is already configured in %s", o.tunnelClient)
+	}
+	for _, client := range file.BusClients {
+		if owner, ok := o.busNames[client.Name]; ok {
+			return fmt.Errorf("bus client %s is already configured in %s", client.Name, owner)
+		}
+		if owner, ok := o.busTokens[client.TokenHash]; ok {
+			return fmt.Errorf("bus client %s: its token is the token of a client in %s", client.Name, owner)
+		}
 	}
 	return nil
 }

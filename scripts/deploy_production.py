@@ -24,6 +24,7 @@ from scripts.constants import (
 from scripts.deploy_config import DeployConfig, get_deploy_config
 from scripts.release import release_version, update_version
 from scripts.docker_compose import render_production_compose_file
+from scripts.bus import ensure_token as ensure_bus_token, project_bus_section
 from scripts.proxy.configuration import config_file_name, prod_sites, render_sites
 
 
@@ -56,7 +57,7 @@ def update_prod_proxy():
     with tempfile.TemporaryDirectory() as tmp:
         local = os.path.join(tmp, name)
         with open(local, 'w', encoding='utf-8') as f:
-            f.write(render_sites(prod_sites()))
+            f.write(render_sites(prod_sites(), project_bus_section(PROD_ENV_FILE)))
         run_remote_commands([f"mkdir -p {PROD_PROXY_SITES_DIR}"], check=True)
         copy_to_remote(local, staged)
     run_remote_commands([f"""
@@ -167,6 +168,9 @@ def deploy_production():
     if config.go.enabled:
         print_status('Checking the Go sources with gofmt')
         check_go_format(GO_DIR)  # before the version bump: fail without side effects
+    if config.bus_enabled:
+        # Into env.prod before it is copied: the containers connect with it
+        ensure_bus_token(PROD_ENV_FILE)
     # The registry is asked whether the balancer image must be rebuilt (also before the bump)
     login_registry()
     proxy_plan = plan_proxy_image()

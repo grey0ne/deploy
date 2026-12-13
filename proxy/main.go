@@ -18,12 +18,13 @@ import (
 	"time"
 )
 
-const version = "0.2.0"
+const version = "0.3.0"
 
 func main() {
 	var options Options
 	httpAddr := flag.String("http", ":80", "address of the http listener (redirects, ACME challenges)")
 	httpsAddr := flag.String("https", ":443", "address of the https listener")
+	busAddr := flag.String("bus", "", "address of the internal message bus listener (WebSocket on "+BusPath+"); empty disables it. Never publish it: it is for the containers of the proxy's networks")
 	flag.StringVar(&options.ConfigDir, "config", "/config", "directory with the *.yaml site files")
 	flag.DurationVar(&options.PollInterval, "poll", 2*time.Second, "how often the config and certificate files are checked")
 	flag.StringVar(&options.ACMECache, "acme-cache", "", "directory for Let's Encrypt accounts and certificates; empty disables ACME")
@@ -41,7 +42,7 @@ func main() {
 		os.Exit(runCheck(options.ConfigDir))
 	}
 	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stdout, nil)))
-	if err := run(options, *httpAddr, *httpsAddr); err != nil {
+	if err := run(options, *httpAddr, *httpsAddr, *busAddr); err != nil {
 		slog.Error("proxy stopped", "error", err)
 		os.Exit(1)
 	}
@@ -68,7 +69,7 @@ func runCheck(dir string) int {
 	return 0
 }
 
-func run(options Options, httpAddr, httpsAddr string) error {
+func run(options Options, httpAddr, httpsAddr, busAddr string) error {
 	proxy := NewProxy(options)
 	proxy.Reload()
 
@@ -102,11 +103,21 @@ func run(options Options, httpAddr, httpsAddr string) error {
 	signal.Notify(reload, syscall.SIGHUP)
 	go proxy.Watch(ctx, reload)
 
-	errs := make(chan error, 2)
+	errs := make(chan error, 3)
 	go func() { errs <- httpServer.Serve(httpListener) }()
 	go func() { errs <- httpsServer.ServeTLS(httpsListener, "", "") }()
+	// The bus: plain WebSocket on an internal listener (connections are long-lived, hijacked
+	// by the WebSocket library: Shutdown does not wait for them, Bus.Close ends them).
+	busServer := &http.Server{Handler: proxy.Bus, ReadHeaderTimeout: 10 * time.Second, ErrorLog: errorLog}
+	if busAddr != "" {
+		busListener, err := net.Listen("tcp", busAddr)
+		if err != nil {
+			return err
+		}
+		go func() { errs <- busServer.Serve(busListener) }()
+	}
 	proxy.StartServing()
-	slog.Info("proxy started", "version", version, "http", httpAddr, "https", httpsAddr, "acme", options.ACMECache != "")
+	slog.Info("proxy started", "version", version, "http", httpAddr, "https", httpsAddr, "bus", busAddr, "acme", options.ACMECache != "")
 
 	select {
 	case err = <-errs:
@@ -115,7 +126,8 @@ func run(options Options, httpAddr, httpsAddr string) error {
 	}
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	shutdownErr := errors.Join(httpServer.Shutdown(shutdownCtx), httpsServer.Shutdown(shutdownCtx))
+	proxy.Bus.Close()
+	shutdownErr := errors.Join(httpServer.Shutdown(shutdownCtx), httpsServer.Shutdown(shutdownCtx), busServer.Shutdown(shutdownCtx))
 	if err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}

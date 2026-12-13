@@ -38,6 +38,8 @@ type Proxy struct {
 	acme       *autocert.Manager
 	// Connected dev proxies (production side of the tunnel).
 	tunnels *TunnelRegistry
+	// The message bus of the services (served on its own listener, see bus.go).
+	Bus *Bus
 
 	reloadMu sync.Mutex
 	accepted map[string]*ParsedFile
@@ -61,6 +63,7 @@ func NewProxy(options Options) *Proxy {
 		transports: NewTransports(),
 		warmed:     map[string]bool{},
 		tunnels:    NewTunnelRegistry(),
+		Bus:        NewBus(),
 		tunnelTLS:  &tls.Config{},
 		tunnelDial: (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
 	}
@@ -102,6 +105,11 @@ func (p *Proxy) Reload() {
 		slog.Info("tunnel server", "domain", table.tunnelServer.Domain, "clients", len(table.tunnelServer.Clients))
 	}
 	warnMissingTunnelSites(table)
+	var busClients []*BusClient
+	for _, file := range accepted {
+		busClients = append(busClients, file.BusClients...)
+	}
+	p.Bus.Update(busClients)
 	p.updateTunnelClient(table.tunnelClient)
 	if p.serving.Load() {
 		p.warmACME()

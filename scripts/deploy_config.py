@@ -219,6 +219,8 @@ class DeployConfig:
     database_connection_limit: int = DEFAULT_DATABASE_CONNECTION_LIMIT
     # The project's OAuth client at Grey ID (`pc greyidclient`, run by initinfra).
     greyid: GreyIDConfig = field(default_factory=GreyIDConfig)
+    # The message bus of the balancer (scripts/bus.py): BUS_URL / BUS_TOKEN for the backends.
+    bus_enabled: bool = False
 
     @property
     def backends(self) -> tuple[BackendName, ...]:
@@ -614,6 +616,20 @@ def _parse_database(data: dict) -> int:
     return value
 
 
+def _parse_bus(data: dict) -> bool:
+    """``bus``: ``enabled`` (bool, default false)."""
+    section = data.get('bus', {})
+    if not isinstance(section, dict):
+        raise DeployConfigError('deploy.json field "bus" must be an object')
+    unknown = set(section) - {'enabled'}
+    if unknown:
+        raise DeployConfigError(f'deploy.json field "bus" has unknown keys: {", ".join(sorted(unknown))}')
+    enabled = section.get('enabled', False)
+    if not isinstance(enabled, bool):
+        raise DeployConfigError('deploy.json field "bus.enabled" must be true or false')
+    return enabled
+
+
 def _parse_greyid(data: dict) -> GreyIDConfig:
     """``greyid``: ``enabled`` (bool) and ``redirect_paths`` (absolute paths)."""
     section = data.get('greyid', {})
@@ -754,6 +770,7 @@ def load_deploy_config() -> DeployConfig:
         max_body_size=_parse_max_body_size(data),
         database_connection_limit=_parse_database(data),
         greyid=_parse_greyid(data),
+        bus_enabled=_parse_bus(data),
     )
     config = _apply_compose_profiles_fallback(config)
     _validate_components(config)

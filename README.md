@@ -239,6 +239,7 @@ Top level:
 | Field | Meaning |
 |---|---|
 | `default_backend` | Serves extra domains and, without `nextjs`, all paths not routed to the other backends. Required when several backends are enabled. |
+| `bus.enabled` | The message bus of the balancer (`proxy/README.md`, *Message bus*): the backends get `BUS_URL` (`ws://proxy:7070/bus`) and `BUS_TOKEN` (generated once into `env.dev` / `env.prod` by `pc up` / `deployprod`), the project's proxy file gets the client `PROJECT_NAME` (the token's SHA-256 only) with the channels `PROJECT_NAME.*`; other projects' channels are refused. Go: `busx` of go_utils. Default `false`. Use it for notifications between instances, never the database (LISTEN/NOTIFY). |
 | `database.connection_limit` | Connections the project's database role may hold in the shared production cluster (`CONNECTION LIMIT`, applied by `pc dbuser`); default `10`, `-1` for no limit. Keep the apps' pools well below it (deploys briefly run old and new containers and the migration together). |
 | `greyid` | The project's OAuth client at Grey ID, created by `pc greyidclient` (and `initinfra`): `enabled` (default: when `env.prod` has a `GREYID_CLIENT_ID` line), `redirect_paths` (default `["/complete/greyid/"]`: Django social-auth, money, odaq; e.g. `["/auth/greyid/callback"]`) on `PROJECT_DOMAIN`. |
 | `max_body_size` | The largest request body of the application sites in the proxy (dev and prod), e.g. `"100m"`; default `"50000k"`. A larger request is answered 413 before it reaches the backend. |

@@ -129,8 +129,12 @@ def site_domains(sites: list[dict]) -> list[str]:
     return [domain for site in sites for domain in site['domains']]
 
 
-def render_sites(sites: list[dict]) -> str:
-    return HEADER.format(name=project_env.project_name) + dump_yaml({'sites': sites})
+def render_sites(sites: list[dict], bus: dict | None = None) -> str:
+    """The project's file of the balancer: its sites and, with deploy.json bus, its bus client."""
+    content: dict = {'sites': sites}
+    if bus is not None:
+        content['bus'] = bus
+    return HEADER.format(name=project_env.project_name) + dump_yaml(content)
 
 
 def config_file_name() -> str:

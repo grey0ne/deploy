@@ -77,6 +77,42 @@ tunnel_client:
   connected (for example a rejected domain). While it is disconnected its domains answer 502.
 - Backends see the public host: allow it (Django `ALLOWED_HOSTS`, `CSRF_TRUSTED_ORIGINS`).
 
+## Message bus
+
+Services of the projects keep one WebSocket connection each to the proxy (`ws://proxy:7070/bus`,
+the `-bus` listener: never published, only the containers of the proxy's networks reach it),
+publish messages to channels and subscribe to channels. It replaces using the database as a
+message channel (Postgres LISTEN/NOTIFY). The Go client is `busx` of go_utils.
+
+A project's file declares its clients (deploy writes it for deploy.json `bus.enabled`,
+`scripts/bus.py`):
+
+```yaml
+bus:
+  clients:
+    - name: greymail                  # also the client's channel namespace
+      token_sha256: <sha256 of the token, hex>   # the token stays in the service's env (BUS_TOKEN)
+      publish: ["greymail.*"]         # exact names or "prefix.*"
+      subscribe: ["greymail.*"]
+```
+
+- Authentication: `Authorization: Bearer <token>`, looked up by its SHA-256, so the config
+  directory holds no secret. An unknown token is refused before the upgrade (401).
+- Authorization: every channel of a client is inside its namespace (`<name>` or `<name>.…`, checked
+  when the file loads), and every publish and subscribe is checked against its grants. A file
+  cannot take the name or the token of a client of another file (like domains). So a project can
+  never read or write another project's channels.
+- Frames are JSON text messages. Client: `{"type":"subscribe"|"unsubscribe","channel":…,"id":1}`,
+  `{"type":"publish","channel":…,"data":<JSON>,"id":2}` (`id` optional: an `ack` comes back when
+  set). Proxy: `{"type":"message","channel":…,"data":…}`, `{"type":"ack","id":1}`,
+  `{"type":"error","id":2,"error":"…"}`.
+- Delivery is at most once to the connections subscribed at that moment, never back to the
+  publishing connection; nothing is stored. Data up to 64 KB. A subscriber that does not keep up
+  (256 messages queued) is disconnected (close code 4000), never silently skipped: after every
+  (re)connect a client resyncs what it may have missed.
+- A reload that removes a client or changes its token or grants closes its connections (4001);
+  unchanged clients keep theirs. The proxy pings every 30 s.
+
 ## Reloads
 
 The config directory and the certificate files are checked every `-poll` (2s) and on `SIGHUP`;
@@ -97,6 +133,7 @@ and certificates live in `-acme-cache`.
 | `-config` | `/config` | directory with the site files |
 | `-http`, `-https` | `:80`, `:443` | listeners |
 | `-poll` | `2s` | check interval of the config and certificate files |
+| `-bus` | empty | address of the message bus listener (`:7070` in deploy's compose files); empty disables it. Never publish it |
 | `-acme-cache` | empty | ACME cache directory; empty disables ACME |
 | `-acme-email` | empty | Let's Encrypt account contact |
 | `-acme-directory` | Let's Encrypt production | e.g. the staging directory for tests |
