@@ -110,6 +110,6 @@ cd deploy/proxy && go test -race ./...
 ```
 
 The Dockerfile runs the tests before building. After a change bump `PROXY_VERSION` in
-`scripts/compose/services.py` (and `version` in `main.go`): `dc up` builds a missing dev tag;
+`scripts/compose/services.py` (and `version` in `main.go`): `pc up` builds a missing dev tag;
 `deployprod` builds the production image locally (cross-compiled for `linux/amd64`), pushes it
 with the project images and restarts the balancer when it runs another version.

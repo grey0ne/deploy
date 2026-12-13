@@ -1,4 +1,4 @@
-"""dc spaces: the project's Spaces buckets and access key. Run from the project root:
+"""pc spaces: the project's Spaces buckets and access key. Run from the project root:
 python3.15 -m unittest deploy.tests.test_spaces
 """
 import json

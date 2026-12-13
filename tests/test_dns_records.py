@@ -1,4 +1,4 @@
-"""`dc initinfra` DNS: the zone of a (sub)domain and only the A records of its exact name.
+"""`pc initinfra` DNS: the zone of a (sub)domain and only the A records of its exact name.
 
 Run from the project root: python3.15 -m unittest discover deploy/tests
 """

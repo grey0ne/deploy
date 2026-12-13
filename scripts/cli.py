@@ -80,7 +80,7 @@ COMMANDS: tuple[Command, ...] = (
             f'{DEV}:rebuild', compose=True),
     command('migrate', 'Django migrate, fastapi.migrate_command and/or go.migrate_command', f'{DEV}:migrate',
             compose=True),
-    command('load_fixtures', 'Dev data from fixtures/*.json (or the named files) through the backends: dc load_fixtures [file.json ...]',
+    command('load_fixtures', 'Dev data from fixtures/*.json (or the named files) through the backends: pc load_fixtures [file.json ...]',
             f'{DEV}:load_fixtures', compose=True),
     command('greyiddevclient', "The dev OAuth client at Grey ID (PROJECT_NAME_dev on the dev domain, redirect URIs from "
             'deploy.json greyid) when env.dev has no GREYID_CLIENT_SECRET; writes GREYID_CLIENT_ID/SECRET into env.dev '
@@ -89,22 +89,22 @@ COMMANDS: tuple[Command, ...] = (
     command('test', 'Tests in each backend container (pytest, go test ./...)', f'{DEV}:test', compose=True),
     command('generatetypes', 'OpenAPI types into nextjs_frontend/api/apiTypes.ts', f'{DEV}:generatetypes',
             compose=True, requires='nextjs'),
-    command('sh', 'bash in a running container: dc sh <service>', f'{DEV}:shell', compose=True),
+    command('sh', 'bash in a running container: pc sh <service>', f'{DEV}:shell', compose=True),
     command('tmux', 'tmux session with the logs of the balancer and every component', f'{DEV}:tmux'),
-    command('proxy', 'docker compose for the shared balancer: dc proxy logs -f proxy', f'{DEV}:proxy', compose=True),
-    command('shared', 'docker compose for the shared dev Postgres and MinIO: dc shared logs -f postgres',
+    command('proxy', 'docker compose for the shared balancer: pc proxy logs -f proxy', f'{DEV}:proxy', compose=True),
+    command('shared', 'docker compose for the shared dev Postgres and MinIO: pc shared logs -f postgres',
             f'{DEV}:shared', compose=True),
     command('updateproxy', 'Validate and write the balancer config (applied without a restart)',
             f'{DEV}:updateproxy', compose=True),
     command('gencerts', 'Regenerate and trust all dev certificates (+ /etc/hosts)', f'{DEV}:gencerts',
             compose=True),
-    command('django', 'manage.py in the Django container: dc django <args>', f'{DEV}:django', compose=True,
+    command('django', 'manage.py in the Django container: pc django <args>', f'{DEV}:django', compose=True,
             requires='django'),
     command('format', 'isort + black in the Django container', f'{DEV}:format_code', compose=True,
             requires='django'),
-    command('go', 'The Go binary in the dev container (go run <main>): dc go <args>', f'{DEV}:go',
+    command('go', 'The Go binary in the dev container (go run <main>): pc go <args>', f'{DEV}:go',
             compose=True, requires='go'),
-    command('devsuperuser', 'Django superuser with password devpass: dc devsuperuser <name>',
+    command('devsuperuser', 'Django superuser with password devpass: pc devsuperuser <name>',
             f'{DEV}:devsuperuser', compose=True, requires='django'),
     command('generate_compose', 'Generate the dev compose files from deploy.json',
             'scripts.compose.generate:generate_dev_compose_files', takes_args=False),
@@ -114,7 +114,7 @@ COMMANDS: tuple[Command, ...] = (
     command('dumpdev', 'Dev Postgres to backup/<project>dev.sql', f'{DEV}:dumpdev', group='Data', compose=True),
     command('restoredev', 'Dev Postgres from backup/<project>dev.sql', f'{DEV}:restoredev', group='Data'),
     command('dumpprod', 'Production Postgres to backup/<project>.sql', f'{PROD}:dumpprod', group='Data', env='prod'),
-    command('restoreprod', 'Production Postgres from a dump: dc restoreprod <database> <file>',
+    command('restoreprod', 'Production Postgres from a dump: pc restoreprod <database> <file>',
             f'{PROD}:restoreprod', group='Data', env='prod'),
     command('s3backupdev', 'Dev S3 files to a local directory', f'{OPS}:create_s3_dev_backup', group='Data',
             takes_args=False),
@@ -130,10 +130,10 @@ COMMANDS: tuple[Command, ...] = (
     command('deployprod deploy', 'Build, push and deploy the production stack (migrations, proxy config)',
             'scripts.deploy_production:deploy_production', group='Production', env='prod', takes_args=False),
     command('removeprod', 'Remove the project runtime from the server (stack, proxy sites, env files, images); '
-            'keeps the database, S3 and backend_data: dc removeprod [--yes]',
+            'keeps the database, S3 and backend_data: pc removeprod [--yes]',
             'scripts.remove_production:remove_production', group='Production', env='prod'),
     command('cleanregistry', 'Delete the old versions of the project\'s images in ghcr.io, keeping the newest 10 '
-            '(deployprod does it too): dc cleanregistry [--dry-run] [--keep N]',
+            '(deployprod does it too): pc cleanregistry [--dry-run] [--keep N]',
             'scripts.registry_cleanup:cleanregistry', group='Production', env='prod'),
     command('certprod','Check that the production domains serve valid certificates (the proxy issues them)',
             f'{OPS}:check_prod_https', group='Production', env='prod', takes_args=False),
@@ -161,22 +161,22 @@ COMMANDS: tuple[Command, ...] = (
             'defaults; idempotent, restarts nothing but journald (also run by initinfra)',
             'scripts.server_logs:logrotation', group='Production', env='prod', takes_args=False),
     command('execprod', 'A command in the production image of the backend (manage.py / the Go binary / the command itself): '
-            'dc execprod [<backend>] <args>', f'{PROD}:execprod', group='Production', env='prod'),
-    command('listprodcommands', 'The commands dc execprod runs in each backend', f'{PROD}:listprodcommands',
+            'pc execprod [<backend>] <args>', f'{PROD}:execprod', group='Production', env='prod'),
+    command('listprodcommands', 'The commands pc execprod runs in each backend', f'{PROD}:listprodcommands',
             group='Production', env='prod', takes_args=False),
-    command('logsprod', 'Logs of a production service: dc logsprod <service>', f'{PROD}:logsprod',
+    command('logsprod', 'Logs of a production service: pc logsprod <service>', f'{PROD}:logsprod',
             group='Production', env='prod'),
 )
 
 # docker compose subcommands with the dev compose file: only these, never an unknown command
 # (a typo must not reach docker compose).
 COMPOSE_SUBCOMMANDS: tuple[tuple[str, str], ...] = (
-    ('logs', 'Logs of the dev services: dc logs -f <service>'),
+    ('logs', 'Logs of the dev services: pc logs -f <service>'),
     ('ps', 'The dev containers and their state'),
-    ('run', 'A one-off command in a new dev container: dc run --rm <service> <command>'),
-    ('exec', 'A command in a running dev container: dc exec <service> <command>'),
-    ('build', 'Build the dev images: dc build [service]'),
-    ('restart', 'Restart dev services: dc restart [service]'),
+    ('run', 'A one-off command in a new dev container: pc run --rm <service> <command>'),
+    ('exec', 'A command in a running dev container: pc exec <service> <command>'),
+    ('build', 'Build the dev images: pc build [service]'),
+    ('restart', 'Restart dev services: pc restart [service]'),
     ('stop', 'Stop the dev services'),
     ('down', 'Stop and remove the dev containers (volumes stay)'),
     ('pull', 'Pull the dev images'),
@@ -201,7 +201,7 @@ COMMANDS_BY_NAME = index_commands(COMMANDS)
 
 
 def print_help() -> None:
-    print('usage: dc <command> [args...]')
+    print('usage: pc <command> [args...]')
     for group in ('Development', 'Compose', 'Data', 'Production'):
         print(f'\n{group}:')
         for item in COMMANDS:
@@ -285,7 +285,7 @@ def main(argv: list[str]) -> int:
         return 0
     item = COMMANDS_BY_NAME.get(argv[0]) or custom_command(argv[0])
     if item is None:
-        print_error(f'Unknown command: {argv[0]} (dc help lists the commands; docker compose only through '
+        print_error(f'Unknown command: {argv[0]} (pc help lists the commands; docker compose only through '
                     f'{", ".join(name for name, _ in COMPOSE_SUBCOMMANDS)})')
         return 1
     args = argv if item.passes_name else argv[1:]

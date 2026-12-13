@@ -23,7 +23,7 @@ class SharedComposeTest(unittest.TestCase):
         self.assertEqual(compose['services']['postgres']['container_name'], 'dev-postgres')
         self.assertEqual(compose['services']['minio']['container_name'], 'dev-minio')
         self.assertEqual(compose['volumes']['postgres-data']['name'], 'dev-postgres-data')
-        # Only the superusers: the projects' accounts are provisioned by `dc up`.
+        # Only the superusers: the projects' accounts are provisioned by `pc up`.
         self.assertNotIn('POSTGRES_DB', compose['services']['postgres']['environment'])
 
 

@@ -2,7 +2,7 @@
 
 - With ``environment/env.dev.example`` in the project: a copy of it (the project knows its settings).
 - Without: the defaults of this module, from env.base (PROJECT_NAME, PROJECT_DOMAIN) and
-  deploy.json: the dev domain ``dev.<PROJECT_DOMAIN>``, the accounts `dc up` creates in the shared
+  deploy.json: the dev domain ``dev.<PROJECT_DOMAIN>``, the accounts `pc up` creates in the shared
   dev Postgres / MinIO (dev_shared.py: role, password and database ``<name>``, MinIO user and
   secret ``<name>_minio``, buckets ``<name>-*``) when deploy.json enables them, and for Django a
   random DJANGO_SECRET_KEY with DJANGO_DEBUG.
@@ -58,7 +58,7 @@ def default_env_dev(base: dict[str, str], deploy: dict) -> str:
     if _enabled(dev.get('postgres'), django):
         lines += [
             '',
-            '# Shared dev Postgres (dc up creates the role and the database)',
+            '# Shared dev Postgres (pc up creates the role and the database)',
             f'DATABASE_HOST={DEV_POSTGRES_HOST}',
             f'DATABASE_USER={name}',
             f'DATABASE_PASSWORD={name}',
@@ -68,7 +68,7 @@ def default_env_dev(base: dict[str, str], deploy: dict) -> str:
     if _enabled(dev.get('minio'), django):
         lines += [
             '',
-            '# Shared dev MinIO (dc up creates the user, with access to the buckets <name>-*)',
+            '# Shared dev MinIO (pc up creates the user, with access to the buckets <name>-*)',
             f'S3_ENDPOINT_URL={DEV_MINIO_ENDPOINT}',
             f'S3_ACCESS_KEY_ID={name}_minio',
             f'S3_SECRET_KEY={name}_minio',

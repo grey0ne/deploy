@@ -268,7 +268,7 @@ def setup_database_user(ssh_target: str | None = None, cluster: dict | None = No
 
 
 def dbuser() -> None:
-    """`dc dbuser`: the project's own database user; then `dc deployprod` ships it to the app."""
+    """`pc dbuser`: the project's own database user; then `pc deployprod` ships it to the app."""
     try:
         role = setup_database_user()
     except DatabaseUserError as e:

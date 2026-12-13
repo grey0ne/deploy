@@ -1,7 +1,7 @@
 """Old versions of the project's images in the registry (GitHub Container Registry only).
 
 Every deploy pushes a new ``latest`` and leaves the previous one there untagged, so the packages
-grow without end. ``deployprod`` (after a converged update) and ``dc cleanregistry`` keep the
+grow without end. ``deployprod`` (after a converged update) and ``pc cleanregistry`` keep the
 newest ``KEEP`` images of each repository of the project (``<project>-<component>``) — enough to
 roll back — and delete the older versions through the GitHub API.
 
@@ -180,7 +180,7 @@ def clean_registry(keep: int = KEEP, dry_run: bool = False) -> None:
 
 
 def cleanregistry(args: list[str]) -> None:
-    """dc cleanregistry [--dry-run] [--keep N]"""
+    """pc cleanregistry [--dry-run] [--keep N]"""
     keep, dry_run = KEEP, False
     it = iter(args)
     for arg in it:
@@ -189,7 +189,7 @@ def cleanregistry(args: list[str]) -> None:
         elif arg == '--keep':
             keep = int(next(it, '0'))
         else:
-            raise SystemExit('usage: dc cleanregistry [--dry-run] [--keep N]')
+            raise SystemExit('usage: pc cleanregistry [--dry-run] [--keep N]')
     if keep < 1:
         raise SystemExit('--keep: at least 1')
     clean_registry(keep, dry_run)

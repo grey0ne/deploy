@@ -1,4 +1,4 @@
-"""`dc dbuser` / initinfra: the project's own database user, granted in SQL as the cluster admin.
+"""`pc dbuser` / initinfra: the project's own database user, granted in SQL as the cluster admin.
 
 The SQL itself is checked against Postgres 16 by hand (a non-superuser CREATEROLE admin, like
 DigitalOcean's doadmin); these tests cover the decisions and the secret handling around it.

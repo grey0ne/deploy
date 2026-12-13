@@ -1,4 +1,4 @@
-"""`dc load_fixtures`: which backends load, and the message when none implements it.
+"""`pc load_fixtures`: which backends load, and the message when none implements it.
 
 Run from the project root: python3.15 -m unittest discover deploy/tests
 """
@@ -38,7 +38,7 @@ class LoadFixturesTest(unittest.TestCase):
 
     def load(self, config: DeployConfig, go: tuple[int, str] = (0, ''), django_probe: int = 0,
              args: list[str] | None = None) -> list[list[str]]:
-        """Run `dc load_fixtures` with docker faked: the go loader answers `go`, Django's probe
+        """Run `pc load_fixtures` with docker faked: the go loader answers `go`, Django's probe
         (`manage.py help load_fixtures`) exits with `django_probe`."""
         calls: list[list[str]] = []
 

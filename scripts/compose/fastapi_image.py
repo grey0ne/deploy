@@ -120,7 +120,7 @@ def render_dockerfile(
             f'RUN {_PIP_CACHE} pip install -r /deps/requirements.txt',
         ]
     # One layer per package, in deploy.json order (dependencies first). Dev images install
-    # editable packages with their optional "dev" dependencies (test tools for `dc test`).
+    # editable packages with their optional "dev" dependencies (test tools for `pc test`).
     no_deps = '--no-deps ' if requirements_file is not None else ''
     for package in fastapi.packages:
         if dev:

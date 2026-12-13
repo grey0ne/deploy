@@ -1,4 +1,4 @@
-"""dc greyidclient: the project's OAuth client at Grey ID. Run from the project root:
+"""pc greyidclient: the project's OAuth client at Grey ID. Run from the project root:
 python3.15 -m unittest discover deploy/tests"""
 import json
 import os

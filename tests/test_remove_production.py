@@ -1,4 +1,4 @@
-"""`dc removeprod` server script, run by bash against a stub `docker`.
+"""`pc removeprod` server script, run by bash against a stub `docker`.
 
 Run from the project root: python3.15 -m unittest discover deploy/tests
 """

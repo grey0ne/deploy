@@ -174,12 +174,12 @@ def _run(ensure) -> None:
 
 
 def greyiddevclient() -> None:
-    """dc greyiddevclient"""
+    """pc greyiddevclient"""
     _run(ensure_dev_client)
 
 
 def greyidclient() -> None:
-    """dc greyidclient"""
+    """pc greyidclient"""
     try:
         result = ensure_project_client()
     except GreyIDClientError as e:

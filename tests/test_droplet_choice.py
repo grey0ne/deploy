@@ -1,4 +1,4 @@
-"""`dc initinfra`: the droplet is chosen interactively before anything is created.
+"""`pc initinfra`: the droplet is chosen interactively before anything is created.
 
 Run from the project root: python3.15 -m unittest discover deploy/tests
 """

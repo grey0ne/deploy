@@ -70,7 +70,7 @@
         },
         "migrate_command": {
           "type": "string",
-          "description": "Command run by `dc migrate` and on production deploy"
+          "description": "Command run by `pc migrate` and on production deploy"
         },
         "enabled": {
           "type": "boolean"
@@ -127,7 +127,7 @@
         },
         "migrate_command": {
           "type": "string",
-          "description": "Command run by `dc migrate` and on production deploy; `app` is the binary (go run <main> in dev), e.g. \"app migrate\""
+          "description": "Command run by `pc migrate` and on production deploy; `app` is the binary (go run <main> in dev), e.g. \"app migrate\""
         },
         "tls_certs": {
           "type": "boolean",
@@ -211,7 +211,7 @@
             "const": 0
           },
           "default": 10,
-          "description": "Connections the project's database role may hold in the shared production cluster (CONNECTION LIMIT, set by `dc dbuser`); -1: no limit"
+          "description": "Connections the project's database role may hold in the shared production cluster (CONNECTION LIMIT, set by `pc dbuser`); -1: no limit"
         }
       },
       "description": "The production database (the shared managed cluster)"
@@ -264,7 +264,7 @@
       "properties": {
         "enabled": {
           "type": "boolean",
-          "description": "Whether `dc greyidclient` / initinfra register the project's OAuth client at Grey ID; default: when environment/env.prod has a GREYID_CLIENT_ID line"
+          "description": "Whether `pc greyidclient` / initinfra register the project's OAuth client at Grey ID; default: when environment/env.prod has a GREYID_CLIENT_ID line"
         },
         "redirect_paths": {
           "type": "array",
@@ -279,7 +279,7 @@
           "description": "Paths of the redirect URIs of the production client on PROJECT_DOMAIN (e.g. /auth/greyid/callback)"
         }
       },
-      "description": "The project's OAuth client at Grey ID (https://id.grey.one), created by `dc greyidclient` (also run by initinfra)"
+      "description": "The project's OAuth client at Grey ID (https://id.grey.one), created by `pc greyidclient` (also run by initinfra)"
     },
     "containers": {
       "type": "object",

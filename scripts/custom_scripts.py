@@ -1,10 +1,10 @@
-"""Project commands: the scripts of ``<project>/custom_scripts/``, run as ``dc <name> [args...]``.
+"""Project commands: the scripts of ``<project>/custom_scripts/``, run as ``pc <name> [args...]``.
 
 Every regular file whose name does not start with ``.`` or ``_`` is a command named after the file
-without its extension (``custom_scripts/protocol.py`` → ``dc protocol``). The first lines of the
+without its extension (``custom_scripts/protocol.py`` → ``pc protocol``). The first lines of the
 file may declare, as comments (``#``, ``//`` or ``--``):
 
-    # dc-description: One line for `dc help`
+    # dc-description: One line for `pc help`
     # dc-env: dev | prod | none      (env files loaded before the run; default none)
 
 ``.py`` files run with the interpreter of ``dc`` (python3.15, standard library), ``.sh`` files with

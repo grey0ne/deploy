@@ -129,7 +129,7 @@ def setup_log_rotation(ssh_target: str | None = None) -> list[str]:
 
 
 def logrotation() -> None:
-    """dc logrotation"""
+    """pc logrotation"""
     try:
         lines = setup_log_rotation()
     except ServerLogsError as e:

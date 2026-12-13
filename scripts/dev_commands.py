@@ -45,11 +45,11 @@ UP_SKIP_CERTS = '--skip-certs'
 def up(args: list[str]) -> None:
     # Certificates, /etc/hosts and the project's proxy config are created/updated only when
     # missing or outdated (sudo is asked only then; --skip-certs skips certificates and hosts,
-    # so `dc up` never needs sudo); a changed config is validated first.
+    # so `pc up` never needs sudo); a changed config is validated first.
     # The running proxy picks up config and certificate changes without a restart.
     unknown = [arg for arg in args if arg != UP_SKIP_CERTS]
     if unknown:
-        raise UsageError(f'dc up: unknown arguments {" ".join(unknown)} (supported: {UP_SKIP_CERTS})')
+        raise UsageError(f'pc up: unknown arguments {" ".join(unknown)} (supported: {UP_SKIP_CERTS})')
     ensure_dev_balancer(skip_certs=UP_SKIP_CERTS in args)
     if dev_proxy_is_newer():
         # Shared by every project: a project with an older deploy submodule must not downgrade it.
@@ -171,7 +171,7 @@ def _load_fixtures_django(paths: list[str]) -> bool:
 
 
 def load_fixtures(args: list[str]) -> None:
-    """`dc load_fixtures [file.json ...]`: fixtures/ (or the named files) through every backend
+    """`pc load_fixtures [file.json ...]`: fixtures/ (or the named files) through every backend
     that implements loading; says so for the ones that do not."""
     paths = fixture_paths(args)
     loaders = {'go': _load_fixtures_go, 'django': _load_fixtures_django}
@@ -204,7 +204,7 @@ def go(args: list[str]) -> None:
 
 def shell(args: list[str]) -> None:
     if len(args) != 1:
-        raise SystemExit('usage: dc sh <service>')
+        raise SystemExit('usage: pc sh <service>')
     run(dev_compose('exec', args[0], 'bash'))
 
 
@@ -218,7 +218,7 @@ def format_code(_args: list[str]) -> None:
 
 def devsuperuser(args: list[str]) -> None:
     if len(args) != 1:
-        raise SystemExit('usage: dc devsuperuser <username>')
+        raise SystemExit('usage: pc devsuperuser <username>')
     username = args[0]
     run(dev_compose(
         'run', '--rm', '-e', f'DJANGO_SUPERUSER_PASSWORD={DEV_SUPERUSER_PASSWORD}', 'django',
@@ -239,7 +239,7 @@ def proxy(args: list[str]) -> None:
 
 
 def shared(args: list[str]) -> None:
-    """docker compose of the shared dev Postgres and MinIO (`dc shared logs postgres`)."""
+    """docker compose of the shared dev Postgres and MinIO (`pc shared logs postgres`)."""
     run(shared_compose(*args))
 
 

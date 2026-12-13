@@ -1,11 +1,11 @@
-"""`dc removeprod`: remove the project's runtime from the production server.
+"""`pc removeprod`: remove the project's runtime from the production server.
 
 Removed: the swarm stack (services and their containers), the proxy site file (the proxy stops
 serving the domains without a restart), the compose and env files of the project directory and
 the project images on the server.
 
 Kept: the database and S3 (not on the server), `backend_data` of the project directory, the shared
-balancer with its certificates, the images in the registry. `dc deployprod` brings the project back.
+balancer with its certificates, the images in the registry. `pc deployprod` brings the project back.
 """
 import shlex
 from typing import get_args
@@ -84,11 +84,11 @@ def confirmed(args: list[str]) -> bool:
 def remove_production(args: list[str]) -> None:
     unknown = [arg for arg in args if arg != '--yes']
     if unknown:
-        raise SystemExit('usage: dc removeprod [--yes]')
+        raise SystemExit('usage: pc removeprod [--yes]')
     if not confirmed(args):
         raise SystemExit('Cancelled')
     print_status(f'Removing {project_env.project_name} from {project_env.project_domain}')
     run_remote_commands([
         removal_script(project_env.project_name, project_env.prod_app_path, get_docker_image_prefix()),
     ], check=True)
-    print_status(f'{project_env.project_name} is removed; `dc deployprod` deploys it again')
+    print_status(f'{project_env.project_name} is removed; `pc deployprod` deploys it again')

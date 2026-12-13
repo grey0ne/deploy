@@ -1,4 +1,4 @@
-"""`dc execprod` (the backend's production image) and `dc listprodcommands`.
+"""`pc execprod` (the backend's production image) and `pc listprodcommands`.
 
 Run from the project root: python3.15 -m unittest discover deploy/tests
 """
@@ -68,7 +68,7 @@ class ListTest(unittest.TestCase):
             prod_tools.listprodcommands()
         self.assertIn(mock.call('go', [GO_BINARY, 'help']), image.call_args_list)
         self.assertIn(mock.call('django', ['python', 'manage.py', 'help', '--commands']), image.call_args_list)
-        self.assertIn('go (dc execprod go <command>):', printed)
+        self.assertIn('go (pc execprod go <command>):', printed)
         self.assertIn('  serve', printed)
         self.assertTrue(any(line.startswith('fastapi: any command') for line in printed))
 

@@ -90,7 +90,7 @@ class FastapiConfig:
     docker_socket: bool = False
     # Debian packages installed into the FastAPI image.
     apt_packages: tuple[str, ...] = ()
-    # Shell command run in the FastAPI container by `dc migrate` and on production deploy.
+    # Shell command run in the FastAPI container by `pc migrate` and on production deploy.
     migrate_command: str = ''
 
     @property
@@ -114,7 +114,7 @@ class GoConfig:
     main: str = DEFAULT_GO_MAIN
     # Raw TCP ports served by the binary itself (not HTTP through the proxy), e.g. SMTP or IMAP.
     ports: tuple[PortMapping, ...] = ()
-    # Shell command run in the Go container by `dc migrate` and on production deploy.
+    # Shell command run in the Go container by `pc migrate` and on production deploy.
     migrate_command: str = ''
     # Give the container the TLS certificate of PROJECT_DOMAIN: in dev the certificate files of
     # the dev balancer, in production the Let's Encrypt cache of the proxy (read-only).
@@ -215,9 +215,9 @@ class DeployConfig:
     minio_enabled: bool = True
     max_body_size: str = DEFAULT_MAX_BODY_SIZE
     # Connections the project's role may hold in the shared production cluster (CONNECTION LIMIT,
-    # set by `dc dbuser`; -1: no limit), so one project cannot take every slot of its neighbours.
+    # set by `pc dbuser`; -1: no limit), so one project cannot take every slot of its neighbours.
     database_connection_limit: int = DEFAULT_DATABASE_CONNECTION_LIMIT
-    # The project's OAuth client at Grey ID (`dc greyidclient`, run by initinfra).
+    # The project's OAuth client at Grey ID (`pc greyidclient`, run by initinfra).
     greyid: GreyIDConfig = field(default_factory=GreyIDConfig)
 
     @property

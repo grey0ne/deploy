@@ -1,6 +1,6 @@
 """Shared dev Postgres and MinIO: one container each for every project (like the balancer).
 
-`dc up` starts the ones the project needs (deploy.json `dev.postgres` / `dev.minio`) and provisions
+`pc up` starts the ones the project needs (deploy.json `dev.postgres` / `dev.minio`) and provisions
 the project's own account, idempotently, as the superuser:
 
 - Postgres: the role `<name>` (password `<name>`) and the database `<name>` it owns;
@@ -8,7 +8,7 @@ the project's own account, idempotently, as the superuser:
   and the buckets env.dev names (`S3_*_BUCKET=<name>-…`, like `pc spaces` in production).
 
 The accounts keep the names and passwords of the former per-project containers, so env.dev changes
-only the hosts: `dc up` rewrites `DATABASE_HOST=<name>-postgres` and
+only the hosts: `pc up` rewrites `DATABASE_HOST=<name>-postgres` and
 `S3_ENDPOINT_URL=http://<name>-minio:9000` in env.dev to the shared containers.
 """
 import json

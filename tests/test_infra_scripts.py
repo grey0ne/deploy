@@ -1,4 +1,4 @@
-"""infrascripts/*.sh of the project, run on the production server by initinfra and `dc infrascripts`.
+"""infrascripts/*.sh of the project, run on the production server by initinfra and `pc infrascripts`.
 
 Run from the project root: python3.15 -m unittest discover deploy/tests
 """

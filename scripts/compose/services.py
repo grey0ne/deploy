@@ -30,7 +30,7 @@ POSTGRES_IMAGE = 'postgres:16.15-alpine'
 REDIS_IMAGE = 'redis:8.10.3-alpine'
 CENTRIFUGO_IMAGE = 'centrifugo/centrifugo:v6.10.2'
 
-# The reverse proxy (deploy/proxy). Dev: built locally by `dc up` when the tag is missing.
+# The reverse proxy (deploy/proxy). Dev: built locally by `pc up` when the tag is missing.
 # Production: built locally and pushed with the project images; the name has no project in it,
 # so every project of the registry namespace refers to the same balancer image. Bump the version
 # with every change of deploy/proxy: dev rebuilds only a missing tag, deployprod rolls out a new one.
@@ -204,7 +204,7 @@ def dev_spa_service(config: DeployConfig) -> dict:
 
 
 # Dev Postgres and MinIO are shared by every project (like the balancer): one container each on
-# devnet, compose project `devshared` (build_dev_shared_compose). `dc up` provisions the project's
+# devnet, compose project `devshared` (build_dev_shared_compose). `pc up` provisions the project's
 # own role + database and MinIO user (scripts/dev_shared.py); the containers only get the
 # superusers. Dev-only credentials, never used in production.
 DEV_SHARED_PROJECT = 'devshared'
@@ -457,7 +457,7 @@ def _with_container_urls(service: dict, config: DeployConfig) -> dict:
 
 
 def _build_dev_optional_services(config: DeployConfig, services: dict) -> None:
-    # postgres and minio are shared (build_dev_shared_compose), started by `dc up` before the project.
+    # postgres and minio are shared (build_dev_shared_compose), started by `pc up` before the project.
     if config.dev_includes_optional('celery'):
         services['celery'] = dev_celery_service()
 

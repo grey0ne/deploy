@@ -1,4 +1,4 @@
-"""Interactive choice of the droplet `dc initinfra` deploys to: an existing one or a new one."""
+"""Interactive choice of the droplet `pc initinfra` deploys to: an existing one or a new one."""
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any

@@ -40,8 +40,8 @@ git submodule sync deploy
   nextjs_frontend/   Next.js app                                                   (if "nextjs")
   web_frontend/      client-side app, package.json (default spa.dir)               (if "spa")
   backend_data/      Django runtime data in dev (name kept for existing deployments)
-  infrascripts/      optional *.sh run as root on the production server (initinfra, dc infrascripts)
-  custom_scripts/    optional project commands, run as `dc <name>` (below)
+  infrascripts/      optional *.sh run as root on the production server (initinfra, pc infrascripts)
+  custom_scripts/    optional project commands, run as `pc <name>` (below)
 ```
 
 | File | Purpose |
@@ -165,14 +165,14 @@ Django + FastAPI + Next.js:
 | Field | Meaning |
 |---|---|
 | `app` (required) | uvicorn import string, e.g. `main:app`. |
-| `packages` | Directories with a `pyproject.toml`, installed in this order; default `["fastapi_backend"]`. Their third-party `[project] dependencies` (plus the `dev` extra in dev) are written to `compose/generated/fastapi-requirements.{dev,prod}.txt` and installed in a layer before the sources are copied, so a code change reuses it and only a dependency change reinstalls; the packages then go in with `--no-deps` (dev: editable, mounted into the container, so `dc test` finds tools from the `dev` extra). The pip cache is a BuildKit cache mount, not part of the image. A package with dynamic dependencies falls back to `pip install <pkg>` with dependencies after copying it. |
+| `packages` | Directories with a `pyproject.toml`, installed in this order; default `["fastapi_backend"]`. Their third-party `[project] dependencies` (plus the `dev` extra in dev) are written to `compose/generated/fastapi-requirements.{dev,prod}.txt` and installed in a layer before the sources are copied, so a code change reuses it and only a dependency change reinstalls; the packages then go in with `--no-deps` (dev: editable, mounted into the container, so `pc test` finds tools from the `dev` extra). The pip cache is a BuildKit cache mount, not part of the image. A package with dynamic dependencies falls back to `pip install <pkg>` with dependencies after copying it. |
 | `app_dir` | Package used as the working directory / import root; defaults to the last package. |
 | `factory` | `app` is an application factory (`uvicorn --factory`). |
 | `paths` | First path segments the proxy routes to FastAPI (streamed responses, WebSocket upgrade); default `api`, `ws`, `health`, `docs`, `openapi.json`. |
 | `worker_count` | uvicorn workers in production (falls back to `FASTAPI_WORKER_COUNT`, then 2). |
 | `docker_socket` | Mount `/var/run/docker.sock` into the FastAPI container (dev and prod). |
 | `apt_packages` | Debian packages installed into the FastAPI image. |
-| `migrate_command` | Run by `dc migrate` and on `deployprod`. |
+| `migrate_command` | Run by `pc migrate` and on `deployprod`. |
 
 The FastAPI Dockerfiles are generated from these settings into
 `deploy/compose/generated/Dockerfile.fastapi{dev,prod}`, with a matching `.dockerignore` that
@@ -185,7 +185,7 @@ sends only `packages` to the build.
 | `paths` | First path segments the proxy routes to the Go HTTP server, which listens on port 8080; default `api`, `health`. |
 | `main` | Main package built into the binary, relative to `go_backend/`; default `./cmd/server`. |
 | `ports` | Raw TCP ports served by the binary itself instead of HTTP through the proxy (SMTP, IMAP, …): `25` or `"2525:25"` (`published:target`). Dev publishes them on the host, production on the node in host mode (the server sees the real client addresses). `80` and `443` belong to the balancer. |
-| `migrate_command` | Run by `dc migrate` and on `deployprod`. `app` is the binary: in production `/usr/local/bin/app`, in dev `go run <main>` on the mounted source, e.g. `"app migrate"`. |
+| `migrate_command` | Run by `pc migrate` and on `deployprod`. `app` is the binary: in production `/usr/local/bin/app`, in dev `go run <main>` on the mounted source, e.g. `"app migrate"`. |
 | `tls_certs` | Mount the certificate of `PROJECT_DOMAIN` read-only at `/certs` for TLS on the `ports`. Dev: the dev balancer certificate (`TLS_CERT_FILE`, `TLS_KEY_FILE`). Production: the Let's Encrypt cache of the proxy (`TLS_ACME_CACHE_DIR`, `TLS_DOMAIN`): the file named after the domain holds the private key and the certificate chain, renewed by the proxy; the binary should reread it (e.g. on every handshake or periodically). |
 
 `deployprod` refuses unformatted Go code before it bumps the version: `gofmt -l` (of the build
@@ -193,21 +193,21 @@ image's Go) over the tracked `.go` files of `go_backend/`, except `vendor/` and 
 `cd go_backend && gofmt -w .` and commit.
 
 `deployprod` deletes the old versions of the project's images in ghcr.io, keeping the newest 10
-(`dc cleanregistry [--dry-run] [--keep N]` does it alone); `REGISTRY_PASSWORD` needs the
+(`pc cleanregistry [--dry-run] [--keep N]` does it alone); `REGISTRY_PASSWORD` needs the
 `delete:packages` scope for it.
 
 The Go Dockerfiles are generated into `deploy/compose/generated/Dockerfile.go{dev,prod}` (build
 context `go_backend/`). Dev: the source is mounted at `/app/src` and rebuilt by `air` on every
 change, the module and build caches live in the `<name>-go-mod` / `<name>-go-cache` volumes.
 Production: a static binary (`CGO_ENABLED=0`) on Alpine with CA certificates and time zones.
-`dc test` runs `go test ./...`, `dc go <args>` runs the binary in dev and `dc execprod <args>` in the
+`pc test` runs `go test ./...`, `pc go <args>` runs the binary in dev and `pc execprod <args>` in the
 production image.
 
 `nextjs`:
 
 | Field | Meaning |
 |---|---|
-| `backend` | Backend for server-side requests (`BACKEND_INTERNAL_URL`) and `dc generatetypes`; required when several backends are enabled, otherwise the only backend. |
+| `backend` | Backend for server-side requests (`BACKEND_INTERNAL_URL`) and `pc generatetypes`; required when several backends are enabled, otherwise the only backend. |
 
 `spa` — a client-side web app (Vite, …) served by a backend. In dev it runs `npm run dev` in its
 own container `<name>-spa`; production has **no spa service**: the backend image builds it.
@@ -231,7 +231,7 @@ Contract of the client:
   `npm install` runs on every start. The host may keep its own `node_modules` for the editor.
 
 The Go production Dockerfile then has a Node stage (`--platform=$BUILDPLATFORM`, the output is
-platform independent) fed by the build context `spa_src`; `dc test` and migrations are unchanged.
+platform independent) fed by the build context `spa_src`; `pc test` and migrations are unchanged.
 `spa` and `nextjs` cannot both be enabled.
 
 Top level:
@@ -283,7 +283,7 @@ language). Example (the metrics project):
 | `stop_grace_period` | Time between SIGTERM and SIGKILL, e.g. `"30s"`. |
 
 The container's host is `<project>-<name>` on the project's network (dev: `app` and `devnet`;
-production: `prodnet`); `dc logs <name>` / `pc logsprod <name>` show its logs. Names of the
+production: `prodnet`); `pc logs <name>` / `pc logsprod <name>` show its logs. Names of the
 generated services (`django`, `go`, `redis`, …) cannot be used.
 
 ### Routing
@@ -328,8 +328,8 @@ The schema must be migrated first (`pc migrate`, or the backend migrates at star
 ### Shared dev Postgres and MinIO
 
 Like the balancer, dev Postgres and MinIO run once for all projects: the containers `dev-postgres`
-and `dev-minio` on `devnet` (compose project `devshared`, `dc shared <compose args>`, volumes
-`dev-postgres-data` / `dev-minio-data`). `dc up` starts the ones `deploy.json` `dev` enables and
+and `dev-minio` on `devnet` (compose project `devshared`, `pc shared <compose args>`, volumes
+`dev-postgres-data` / `dev-minio-data`). `pc up` starts the ones `deploy.json` `dev` enables and
 creates the project's accounts when missing, as the superuser (`scripts/dev_shared.py`):
 
 - Postgres: the role `<name>` with the password `<name>` and the database `<name>` it owns;
@@ -338,7 +338,7 @@ creates the project's accounts when missing, as the superuser (`scripts/dev_shar
 
 env.dev: `DATABASE_HOST=dev-postgres` (+ `DATABASE_USER`/`DATABASE_PASSWORD`/`DATABASE_NAME=<name>`),
 `S3_ENDPOINT_URL=http://dev-minio:9000`. Projects from before still pointing at `<name>-postgres` /
-`http://<name>-minio:9000` get those two lines rewritten by `dc up`; their former containers are
+`http://<name>-minio:9000` get those two lines rewritten by `pc up`; their former containers are
 removed (`--remove-orphans`), their volumes `<name>-postgres-data` / `<name>-minio-data` stay
 (`docker volume rm` them once unneeded): the shared accounts start empty.
 
@@ -352,7 +352,7 @@ defined by the HTTP API only (`/api/openapi.json`, auth cookies and endpoints).
 ## Commands
 
 Run from the project root as `pc <command>` (or `./deploy/dc <command>`; `pc help` lists them).
-Development commands create a missing `env.dev` (a copy of `environment/env.dev.example` when the project has one, else defaults: `PROJECT_DOMAIN=dev.<domain>`, the shared dev Postgres/MinIO accounts `dc up` creates when deploy.json enables them, a random `DJANGO_SECRET_KEY` for Django; mode 0600), load `env.base` + `env.dev` and regenerate the dev compose files first;
+Development commands create a missing `env.dev` (a copy of `environment/env.dev.example` when the project has one, else defaults: `PROJECT_DOMAIN=dev.<domain>`, the shared dev Postgres/MinIO accounts `pc up` creates when deploy.json enables them, a random `DJANGO_SECRET_KEY` for Django; mode 0600), load `env.base` + `env.dev` and regenerate the dev compose files first;
 production commands load `~/environment/env.deploy` + `env.base` + `env.prod` and never touch the
 dev files (`.env` is applied last in both). Anything that is not a command below goes to `docker compose` with the dev compose
 file (`pc logs -f fastapi`, `pc run --rm -T nextjs npm ci`, …).
@@ -366,7 +366,7 @@ Development:
 
 | Command | What it does |
 |---|---|
-| `up` | Start the dev balancer and the project. First fixes only what is missing or outdated: dev certificates (generated and trusted; regenerated when they expire within 14 days or do not cover the domain), `/etc/hosts` entries, the `devnet` network, the proxy image and the project's proxy config `$PROXY_CONFIG_DIR/<project>.yaml` (default `~/proxy_configs`; validated with `proxy -check` together with all other projects' configs, then applied by the running proxy without a restart). `sudo` is asked only when a certificate or hosts entry must be added. `dc up --skip-certs` leaves certificates and `/etc/hosts` alone, so it never needs `sudo` (non-interactive runs, agents); existing certificates keep working, missing ones are reported. |
+| `up` | Start the dev balancer and the project. First fixes only what is missing or outdated: dev certificates (generated and trusted; regenerated when they expire within 14 days or do not cover the domain), `/etc/hosts` entries, the `devnet` network, the proxy image and the project's proxy config `$PROXY_CONFIG_DIR/<project>.yaml` (default `~/proxy_configs`; validated with `proxy -check` together with all other projects' configs, then applied by the running proxy without a restart). `sudo` is asked only when a certificate or hosts entry must be added. `pc up --skip-certs` leaves certificates and `/etc/hosts` alone, so it never needs `sudo` (non-interactive runs, agents); existing certificates keep working, missing ones are reported. |
 | `logs`, `ps`, `run`, `exec`, `build`, `restart`, `stop`, `down`, `pull` | docker compose with the generated dev compose file (`cli.COMPOSE_SUBCOMMANDS`). Only these: an unknown command is an error, never passed to docker compose. |
 | `rebuild` | Rebuild images of all enabled components and restart. For Next.js it **deletes `package-lock.json`** and `node_modules` and runs `npm install`; to keep the lock file use `pc build <component>` and `pc run --rm -T nextjs npm ci`. |
 | `migrate` | Django `migrate` and/or `fastapi.migrate_command`. |
@@ -386,7 +386,7 @@ Data:
 | `dumpdev`, `restoredev` | The project's database in the shared dev Postgres to / from `backup/<project>dev.sql`. |
 | `greyiddevclient` | The dev OAuth client at Grey ID: when the project uses Grey ID (deploy.json `greyid.enabled`, else a `GREYID_CLIENT_ID` line in `env.dev` or `env.prod`) and `env.dev` has no `GREYID_CLIENT_SECRET`, creates `PROJECT_NAME_dev` (named "PROJECT_NAME (dev)") with the redirect URIs on the dev `PROJECT_DOMAIN` + `greyid.redirect_paths` and writes `GREYID_CLIENT_ID` / `GREYID_CLIENT_SECRET` into `env.dev`; the token `GREYID_ADMIN_TOKEN` is read from `~/environment/env.deploy`. The secret is never printed; recreate the dev containers (`pc up`) to use it. |
 | `load_fixtures` | Dev data from `fixtures/*.json` (or the named files) through every backend that implements loading (see *Fixtures*); says which ones do not. |
-| `shared` | docker compose of the shared dev Postgres and MinIO: `dc shared logs -f postgres`. |
+| `shared` | docker compose of the shared dev Postgres and MinIO: `pc shared logs -f postgres`. |
 | `dumpprod`, `restoreprod <db> <file>` | Production Postgres to `backup/<project>.sql` / from a file. |
 | `s3backupdev`, `s3restoredev`, `s3backupprod`, `s3restoreprod`, `s3createdevbucket` | S3 files to / from a local directory; create the dev bucket. |
 
@@ -410,7 +410,7 @@ Production:
 ### Project commands (`custom_scripts/`)
 
 Each file of `<project>/custom_scripts/` is a command of `dc`, named after the file without its
-extension, and `dc help` lists it under "Project". Files starting with `.` or `_` are skipped
+extension, and `pc help` lists it under "Project". Files starting with `.` or `_` are skipped
 (helpers). The first lines may declare, as comments (`#`, `//` or `--`):
 
 ```python
@@ -420,9 +420,9 @@ extension, and `dc help` lists it under "Project". Files starting with `.` or `_
 
 `.py` runs with the interpreter of `dc` (python3.15, standard library), `.sh` with bash, anything
 else must be executable with a shebang. The script runs from the project root with the remaining
-arguments (`dc protocol status --verbose`); its exit code is the exit code of `dc`. `dc-env: prod`
+arguments (`pc protocol status --verbose`); its exit code is the exit code of `dc`. `dc-env: prod`
 also loads the deploy credentials, like every production command. A script cannot replace a
-command of this module: `dc help` marks such a name as not runnable.
+command of this module: `pc help` marks such a name as not runnable.
 
 ### A new domain that does not resolve yet
 
@@ -443,7 +443,7 @@ applies config and certificate changes without a restart, and a broken file of o
 never affects the others. In production it gets and renews Let's Encrypt certificates itself
 (http-01 / tls-alpn-01), so there is no certbot and no reload.
 
-In dev the image `deploy-proxy:<PROXY_VERSION>` is built by `dc up` when the tag is missing. For
+In dev the image `deploy-proxy:<PROXY_VERSION>` is built by `pc up` when the tag is missing. For
 production it is built locally (`linux/amd64`) and pushed with the project images as
 `<REGISTRY_HOSTNAME>/<REGISTRY_NAMESPACE>/deploy-proxy:<PROXY_VERSION>`: no project name, so the
 projects of one namespace share the balancer image. It is built and pushed **only when its sources
@@ -455,7 +455,7 @@ registry: build (a local image with the fingerprint is reused) and push; another
 the same version stops the deploy — `proxy/` changed without a `PROXY_VERSION` bump. Bump `PROXY_VERSION` with every change of
 `proxy/`; `deployprod` then rolls the new version out when the balancer runs an older one. The
 balancer is shared, so it is never downgraded: a project with an older deploy submodule keeps a
-newer running balancer (and validates its config with it), `deploybalancer` refuses, and `dc up`
+newer running balancer (and validates its config with it), `deploybalancer` refuses, and `pc up`
 keeps a newer dev balancer.
 
 The proxy can also expose chosen local dev sites on public domains of the production proxy
@@ -486,7 +486,7 @@ routed by the proxy; the metrics project scrapes `hostmetrics:9100`.
 Like the balancer it is shared by every project of the server: `deployprod` builds and pushes
 `<registry>/<namespace>/deploy-hostmetrics:<HOSTMETRICS_VERSION>` once per version and starts or
 upgrades the stack when the server runs none or an older one (never a downgrade). Production only:
-`dc up` does not start it. Bump `HOSTMETRICS_VERSION` (`scripts/hostmetrics.py`) with every change of
+`pc up` does not start it. Bump `HOSTMETRICS_VERSION` (`scripts/hostmetrics.py`) with every change of
 `hostmetrics/`.
 
 ## Compose generation

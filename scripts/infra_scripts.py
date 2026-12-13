@@ -1,5 +1,5 @@
 """Project infrastructure scripts: `<project>/infrascripts/*.sh`, run as root on the production
-server in name order by `initinfra` (on the chosen droplet) and by `dc infrascripts`.
+server in name order by `initinfra` (on the chosen droplet) and by `pc infrascripts`.
 
 They prepare the server for one project in ways the generic setup does not: e.g. a mail server
 that publishes port 25 needs the host's own MTA off that port. The server is shared by every
@@ -60,7 +60,7 @@ def project_script_env() -> dict[str, str]:
 
 
 def infrascripts() -> int | None:
-    """`dc infrascripts`: run the project's infrastructure scripts on the production server."""
+    """`pc infrascripts`: run the project's infrastructure scripts on the production server."""
     from scripts.constants import project_env
     if not find_scripts():
         print(f'No infrastructure scripts: {INFRA_SCRIPTS_DIR}/*.sh')

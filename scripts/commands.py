@@ -183,7 +183,7 @@ def ensure_balancer():
 
     A server still running the nginx balancer is not switched: it serves the sites of every
     project, which keep working only once each of them has uploaded its proxy config. The switch
-    is `dc deploybalancer`.
+    is `pc deploybalancer`.
     """
     deployed = deployed_proxy_image()
     if deployed and proxy_version.is_newer(deployed, prod_proxy_image()):
@@ -199,7 +199,7 @@ def ensure_balancer():
     print_warning(
         "The server runs the nginx balancer: it keeps serving the sites. After every project on the "
         "server has deployed with this deploy version (each uploads its proxy config), switch to the "
-        "proxy with `dc deploybalancer`."
+        "proxy with `pc deploybalancer`."
     )
 
 

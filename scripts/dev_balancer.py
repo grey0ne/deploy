@@ -1,6 +1,6 @@
 """Dev balancer prerequisites: certificates, /etc/hosts entries and the project's proxy config.
 
-`dc up` calls ensure_dev_balancer(): it repairs only what is missing or outdated (so sudo is
+`pc up` calls ensure_dev_balancer(): it repairs only what is missing or outdated (so sudo is
 asked only when a certificate must be generated/trusted or a hosts entry added): certificates
 are regenerated when they expire soon or do not cover the domain. The proxy config is written
 only when the rendered config differs, after `proxy -check` validated it together with every
@@ -170,7 +170,7 @@ def update_hosts(domain: str) -> None:
 
 
 def generate_dev_certs() -> None:
-    """Regenerate and trust every dev certificate (`dc gencerts`)."""
+    """Regenerate and trust every dev certificate (`pc gencerts`)."""
     for cert_name, domain in dev_cert_targets():
         cert = _cert_paths(cert_name)[0]
         gen_cert(cert_name, domain)
@@ -288,7 +288,7 @@ def write_dev_proxy(content: str) -> None:
 
 
 def update_dev_proxy() -> None:
-    """Validate and write the project's balancer config (`dc updateproxy`)."""
+    """Validate and write the project's balancer config (`pc updateproxy`)."""
     content = render_dev_proxy_config()
     validate_dev_proxy(content)
     write_dev_proxy(content)
@@ -312,7 +312,7 @@ def missing_dev_certs() -> list[str]:
 
 
 def ensure_dev_balancer(*, skip_certs: bool = False) -> None:
-    """Prerequisites for `dc up`.
+    """Prerequisites for `pc up`.
 
     ``skip_certs`` leaves certificates and /etc/hosts alone (the only steps that may ask for sudo),
     e.g. for non-interactive runs; existing certificates keep working. Raises ProxyConfigError
@@ -325,7 +325,7 @@ def ensure_dev_balancer(*, skip_certs: bool = False) -> None:
         if missing:
             print_warning(
                 f'Missing dev certificates: {", ".join(missing)}. The balancer cannot serve these sites '
-                'over HTTPS until `dc up` without --skip-certs (or `dc gencerts`) creates them.'
+                'over HTTPS until `pc up` without --skip-certs (or `pc gencerts`) creates them.'
             )
     else:
         ensure_dev_certs()

@@ -338,7 +338,7 @@ def ensure_project_spaces(report: Callable[[str], None] = print) -> Result:
 
 
 def spaces() -> None:
-    """dc spaces"""
+    """pc spaces"""
     from scripts.printing import print_error, print_status
     try:
         result = ensure_project_spaces(report=print)

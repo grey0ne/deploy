@@ -44,7 +44,7 @@ def dumpprod(_args: list[str]) -> None:
 
 def restoreprod(args: list[str]) -> None:
     if len(args) != 2:
-        raise SystemExit('usage: dc restoreprod <database> <dump.sql>')
+        raise SystemExit('usage: pc restoreprod <database> <dump.sql>')
     database, path = args
     print_status(f'Restoring {path} into the production database {database}')
     with open(path, encoding='utf-8') as dump:
@@ -73,7 +73,7 @@ def _image_output(component: str, command: Sequence[str]) -> tuple[int, str]:
 
 
 def backend_command(backend: str, args: Sequence[str]) -> list[str]:
-    """What a backend's production image runs for `dc execprod <args>`: manage.py (django), the Go
+    """What a backend's production image runs for `pc execprod <args>`: manage.py (django), the Go
     binary (go), the command itself (fastapi)."""
     if backend == 'django':
         return ['python', 'manage.py', *args]
@@ -93,15 +93,15 @@ def _choose_backend(args: list[str]) -> tuple[str, list[str]]:
         return backends[0], args
     if args and args[0] in backends:
         return args[0], args[1:]
-    raise UsageError(f'Several backends ({", ".join(backends)}): dc execprod <backend> <args>')
+    raise UsageError(f'Several backends ({", ".join(backends)}): pc execprod <backend> <args>')
 
 
 def execprod(args: list[str]) -> None:
     """A one-off command in the production image of the project's backend: manage.py for Django,
-    the binary for Go, the command itself for FastAPI (`dc execprod migrate`)."""
+    the binary for Go, the command itself for FastAPI (`pc execprod migrate`)."""
     backend, rest = _choose_backend(args)
     if not rest:
-        raise UsageError('usage: dc execprod [<backend>] <args> (dc listprodcommands lists them)')
+        raise UsageError('usage: pc execprod [<backend>] <args> (pc listprodcommands lists them)')
     _run_in_image(backend, backend_command(backend, rest))
 
 
@@ -124,12 +124,12 @@ def parse_django_commands(code: int, output: str) -> list[str] | None:
 
 
 def listprodcommands() -> None:
-    """The commands `dc execprod` can run in each backend's production image."""
+    """The commands `pc execprod` can run in each backend's production image."""
     from scripts.deploy_config import get_deploy_config
 
     backends = list(get_deploy_config().backends)
     for backend in backends:
-        prefix = 'dc execprod' + (f' {backend}' if len(backends) > 1 else '')
+        prefix = 'pc execprod' + (f' {backend}' if len(backends) > 1 else '')
         if backend == 'fastapi':
             print_status(f'{backend}: any command of the image ({prefix} <command>); it has no list of its own')
             continue
@@ -147,6 +147,6 @@ def listprodcommands() -> None:
 
 def logsprod(args: list[str]) -> None:
     if len(args) != 1:
-        raise SystemExit('usage: dc logsprod <service>')
+        raise SystemExit('usage: pc logsprod <service>')
     name = project_env.project_name
     _ssh(f'docker service logs {name}_{name}-{shlex.quote(args[0])}')
