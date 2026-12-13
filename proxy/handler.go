@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httputil"
+	"net/url"
 	"path"
 	"strings"
 	"sync"
@@ -30,10 +31,10 @@ type siteHandler struct {
 
 type routeHandler struct {
 	Route
-	proxy *httputil.ReverseProxy
+	proxy http.Handler
 }
 
-func buildTable(files map[string]*ParsedFile, transports *Transports) *Table {
+func buildTable(files map[string]*ParsedFile, transports *Transports, nodes *NodeRegistry) *Table {
 	table := &Table{hosts: map[string]*siteHandler{}}
 	for _, file := range files {
 		if file.TunnelServer != nil {
@@ -45,10 +46,13 @@ func buildTable(files map[string]*ParsedFile, transports *Transports) *Table {
 		for _, site := range file.Sites {
 			handler := &siteHandler{Site: site}
 			for _, route := range site.Routes {
-				handler.routes = append(handler.routes, routeHandler{
-					Route: route,
-					proxy: newReverseProxy(route, transports.Get(route.Timeout)),
-				})
+				var proxy http.Handler
+				if route.Node != "" {
+					proxy = newNodeProxy(route, nodes)
+				} else {
+					proxy = newReverseProxy(route, transports.Get(route.Timeout))
+				}
+				handler.routes = append(handler.routes, routeHandler{Route: route, proxy: proxy})
 			}
 			for _, domain := range site.Domains {
 				table.hosts[domain] = handler
@@ -90,24 +94,30 @@ func (s *siteHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func newReverseProxy(route Route, transport http.RoundTripper) *httputil.ReverseProxy {
 	upstream := route.Upstream
+	if upstream == nil { // a node route: the transport picks the node; the URL only names it
+		upstream = &url.URL{Scheme: "http", Host: route.Node + ".node"}
+	}
 	return &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(upstream)
 			// Backends check the requested host (Django ALLOWED_HOSTS, S3 signatures).
 			pr.Out.Host = pr.In.Host
-			// The X-Forwarded-* headers of the client are already removed: only the proxy sets them.
-			ip := clientIP(pr.In)
-			header := pr.Out.Header
-			header.Set("X-Forwarded-For", ip)
-			header.Set("X-Forwarded-Host", pr.In.Host)
-			header.Set("X-Forwarded-Proto", "https")
-			header.Set("X-Real-IP", ip)
-			header.Set("X-Scheme", "https")
+			setForwarded(pr.Out.Header, pr.In)
 		},
 		Transport:    transport,
 		ErrorHandler: proxyError,
 		ErrorLog:     slog.NewLogLogger(slog.Default().Handler(), slog.LevelWarn),
 	}
+}
+
+// setForwarded: the X-Forwarded-* headers of the proxy (the client's own are already removed).
+func setForwarded(header http.Header, in *http.Request) {
+	ip := clientIP(in)
+	header.Set("X-Forwarded-For", ip)
+	header.Set("X-Forwarded-Host", in.Host)
+	header.Set("X-Forwarded-Proto", "https")
+	header.Set("X-Real-IP", ip)
+	header.Set("X-Scheme", "https")
 }
 
 func proxyError(w http.ResponseWriter, r *http.Request, err error) {
@@ -117,6 +127,8 @@ func proxyError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
 	case errors.As(err, &tooLarge):
 		status = http.StatusRequestEntityTooLarge
+	case errors.Is(err, errNoNode):
+		status = http.StatusServiceUnavailable
 	case errors.Is(err, context.Canceled):
 		// The client went away; nobody reads the answer.
 		status = 499

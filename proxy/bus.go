@@ -51,6 +51,9 @@ const (
 )
 
 type Bus struct {
+	// Nodes: the services connected on /node with the tokens of the bus clients (nodes.go).
+	Nodes *NodeRegistry
+
 	mu      sync.Mutex
 	clients map[[32]byte]*BusClient // by token hash
 	conns   map[*busConn]struct{}
@@ -76,6 +79,7 @@ type busFrame struct {
 
 func NewBus() *Bus {
 	return &Bus{
+		Nodes:   NewNodeRegistry(),
 		clients: map[[32]byte]*BusClient{},
 		conns:   map[*busConn]struct{}{},
 		subs:    map[string]map[*busConn]struct{}{},
@@ -105,6 +109,7 @@ func (b *Bus) Update(clients []*BusClient) {
 		slog.Info("bus: access changed, closing", "client", conn.client.Name)
 		conn.close(statusAccessChanged, "access changed")
 	}
+	b.Nodes.Update(byHash)
 }
 
 // Close disconnects every client (the proxy stops).
@@ -118,6 +123,7 @@ func (b *Bus) Close() {
 	for _, conn := range conns {
 		conn.close(websocket.StatusGoingAway, "proxy stopping")
 	}
+	b.Nodes.Close()
 }
 
 // clientList: "name:hash-prefix" of every client, sorted, for the logs (b.mu held or not shared).
@@ -158,7 +164,7 @@ func (b *Bus) authenticate(r *http.Request) (*BusClient, []any) {
 }
 
 func (b *Bus) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != BusPath {
+	if r.URL.Path != BusPath && r.URL.Path != NodePath {
 		http.NotFound(w, r)
 		return
 	}
@@ -166,6 +172,10 @@ func (b *Bus) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if client == nil {
 		slog.Warn("bus: rejected connection", append([]any{"remote", r.RemoteAddr}, why...)...)
 		http.Error(w, "unknown bus token", http.StatusUnauthorized)
+		return
+	}
+	if r.URL.Path == NodePath {
+		b.Nodes.Accept(w, r, client)
 		return
 	}
 	// Services, not browsers: no Origin is sent, and one that is sent is not trusted for anything.

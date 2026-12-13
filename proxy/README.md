@@ -26,6 +26,9 @@ sites:
         upstream: http://project-nextjs:3000
 ```
 
+- A route has either `upstream: http://host:port` or `node: <name>`: the latter is served by the
+  services that connected themselves as nodes with the token of the bus client `<name>` of the
+  same file (*Nodes* below).
 - The longest matching path wins; a path outside every route is 404. Paths are matched after
   cleaning (`//`, `..`) like nginx locations; the upstream gets the original request.
 - The upstream gets the original `Host` and `X-Forwarded-For` / `X-Real-IP` (the client address),
@@ -116,6 +119,16 @@ bus:
   rejection with the reason (no header, not Bearer, too short, unknown token with its hash prefix
   and the known clients as `name:prefix`); every change of the set of clients on a reload. Never
   the token itself.
+
+## Nodes
+
+A service can connect to the proxy itself instead of listening on a port: it upgrades
+`GET /node` on the bus listener (`Upgrade: grey-node/1`, the token of a bus client), then the
+connection carries HTTP/2 with the proxy as the client. Routes `node: <client name>` of the same
+file go to its ready nodes, round robin; WebSockets through a tunnel stream; a request waits up
+to 10 s for a ready node (a restart) before 503; a node that says `draining` gets no new requests
+and is closed by the proxy once its answers are read, so a rollout loses none. Protocol, plan and
+measurements: [NODES.md](NODES.md). Logs: `node: ready|draining|gone` with the node and instance.
 
 ## Reloads
 

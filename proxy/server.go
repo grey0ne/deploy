@@ -97,7 +97,7 @@ func (p *Proxy) Reload() {
 		slog.Error("config file rejected", "error", err)
 	}
 	p.accepted = accepted
-	table := buildTable(accepted, p.transports)
+	table := buildTable(accepted, p.transports, p.Bus.Nodes)
 	p.table.Store(table)
 	p.certs.Refresh(usedCerts(table))
 	slog.Info("config loaded", "files", len(accepted), "domains", strings.Join(table.domains(), " "))

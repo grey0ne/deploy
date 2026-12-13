@@ -10,6 +10,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -57,6 +58,9 @@ type RouteConfig struct {
 	// The longest matching prefix of the site wins; "/" matches everything.
 	Paths    []string `yaml:"paths"`
 	Upstream string   `yaml:"upstream"`
+	// Node: the name of a bus client of this file whose nodes serve the route over their own
+	// connections (NODES.md), instead of an upstream URL.
+	Node string `yaml:"node"`
 	// Time to wait for the upstream response headers; default 60s. Responses without a length
 	// (server-sent events, streaming) reach the client as they are produced.
 	Timeout string `yaml:"timeout"`
@@ -83,7 +87,8 @@ type Site struct {
 
 type Route struct {
 	Path     string
-	Upstream *url.URL
+	Upstream *url.URL // nil for a node route
+	Node     string
 	Timeout  time.Duration
 }
 
@@ -135,6 +140,15 @@ func ParseFile(data []byte) (*ParsedFile, error) {
 			return nil, fmt.Errorf("bus: %w", err)
 		}
 		parsed.BusClients = clients
+	}
+	// A node route is served by the nodes of a client of the same file: a project's file can
+	// send its sites only to its own nodes.
+	for i, site := range parsed.Sites {
+		for _, route := range site.Routes {
+			if route.Node != "" && !slices.ContainsFunc(parsed.BusClients, func(c *BusClient) bool { return c.Name == route.Node }) {
+				return nil, fmt.Errorf("sites[%d]: route %s: node %s is not a bus client of this file", i, route.Path, route.Node)
+			}
+		}
 	}
 	return parsed, nil
 }
@@ -207,14 +221,25 @@ func validateRoute(config RouteConfig) ([]Route, error) {
 	if len(config.Paths) == 0 {
 		return nil, errors.New("paths: at least one path is required")
 	}
-	upstream, err := url.Parse(config.Upstream)
-	if err != nil || (upstream.Scheme != "http" && upstream.Scheme != "https") || upstream.Host == "" {
-		return nil, fmt.Errorf("upstream: an http(s)://host:port URL is required, got %q", config.Upstream)
+	var upstream *url.URL
+	var err error
+	switch {
+	case config.Node != "" && config.Upstream != "":
+		return nil, errors.New("upstream and node: one of them, not both")
+	case config.Node != "":
+		if !busNameRE.MatchString(config.Node) {
+			return nil, fmt.Errorf("node %q: the name of a bus client of this file", config.Node)
+		}
+	default:
+		upstream, err = url.Parse(config.Upstream)
+		if err != nil || (upstream.Scheme != "http" && upstream.Scheme != "https") || upstream.Host == "" {
+			return nil, fmt.Errorf("upstream: an http(s)://host:port URL is required, got %q", config.Upstream)
+		}
+		if (upstream.Path != "" && upstream.Path != "/") || upstream.RawQuery != "" || upstream.User != nil {
+			return nil, fmt.Errorf("upstream: only scheme, host and port are allowed, got %q", config.Upstream)
+		}
+		upstream.Path = ""
 	}
-	if (upstream.Path != "" && upstream.Path != "/") || upstream.RawQuery != "" || upstream.User != nil {
-		return nil, fmt.Errorf("upstream: only scheme, host and port are allowed, got %q", config.Upstream)
-	}
-	upstream.Path = ""
 	timeout := defaultTimeout
 	if config.Timeout != "" {
 		timeout, err = time.ParseDuration(config.Timeout)
@@ -230,6 +255,7 @@ func validateRoute(config RouteConfig) ([]Route, error) {
 		routes = append(routes, Route{
 			Path:     routePath,
 			Upstream: upstream,
+			Node:     config.Node,
 			Timeout:  timeout,
 		})
 	}

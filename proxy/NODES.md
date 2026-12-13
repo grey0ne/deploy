@@ -1,0 +1,95 @@
+# Nodes: services connected to the balancer (plan and protocol)
+
+Goal: the balancer talks to the services (nodes) over one persistent connection the node opens,
+with binary multiplexed requests (HTTP/2), instead of proxying HTTP/1.1 to a port of every
+container. The services keep `http.Handler` as their programming model (handlers, middleware,
+htmx); what goes away is HTTP as a transport: listeners, ports, `http.Server` in the services.
+
+Why (measured in stage 0, see below): not speed — latency and throughput are the same within the
+noise — but operations:
+
+- no ports and listeners in the nodes; a node registers itself, the balancer needs no Swarm DNS;
+- deploys without errors: a new node registers and gets traffic, a stopping one is drained
+  (no new requests, the in-flight ones complete) — today a rollout can drop requests;
+- one authenticated connection per node for requests, the bus, metrics and health; a project can
+  register only for its own sites (like the bus's channel namespaces);
+- metrics without a hand-kept `scrape.yml`: the balancer knows every node.
+
+Scope: the Go services. The Python ones (Django, FastAPI) stay on HTTP upstreams (stage 6 decides).
+Raw TCP ports of a service (greymail SMTP/IMAP) are not affected.
+
+## Stages
+
+| # | Stage | Status |
+|---|---|---|
+| 0 | Prototype and measurements: HTTP/2 over the node's connection, SSE, 50 MB uploads, cancellation, WebSocket, load, rollout, balancer restart | done (2026-12-14) |
+| 1 | Balancer: node registry, route type `node:` next to `upstream:`, authentication by the project's token, drain protocol, request holding, WebSocket tunnel, logs | done: proxy 0.4.0 (`nodes.go`, `nodes_test.go`) |
+| 2 | go_utils `nodex`: connect and register, serve an `http.Handler`, drain on SIGTERM; the bus on the same connection (busx API unchanged); `app.Main` serves through it | planned |
+| 3 | deploy: `go.transport: "node"`, one token per project, rollout waits for registration, no ports; pilots money → odaq (WebSocket) → cloud (large files) → greymail (bus, own TCP ports) | planned |
+| 4 | Metrics and `/health`: metrics over the connection, `http_sd_configs` from the balancer for VictoriaMetrics, `/health` answered from the registry; no METRICS_ADDR listener | planned |
+| 5 | Every Go project; remove `httpx.Serve`, `metricsx.Serve` and the Go `upstream:` routes | planned |
+| 6 | Python projects: stay on HTTP upstreams, or an ASGI adapter | to decide |
+
+## Stage 0 results (prototype, loopback, one machine)
+
+Everything works over the node's connection: requests (handlers see `HTTP/2.0`), SSE streamed as
+written, 50 MB uploads streamed (the handler reads the first bytes at once), client cancellation
+reaches the handler, WebSocket through the tunnel with an unmodified library (echo p50 137 µs vs
+126 µs today).
+
+Load, 50 000 `GET`s through the balancer (today's HTTP/1.1 upstream → node connection):
+
+| concurrency | req/s | p99 |
+|---|---|---|
+| 1 | 12 581 → 11 506 | 173 µs → 186 µs |
+| 16 | 31 825 → 33 603 | 1.03 ms → 0.90 ms |
+| 64 | 45 133 → 44 828 | 3.5 ms → 2.9 ms |
+| 256 | 59 187 → 63 922 | 11.6 ms → 6.7 ms |
+
+Rollout under load (16 streams of short requests, 4 of 400 ms SSE; node A gets SIGTERM, node C
+starts 0.5 s later): 0 failed of 139 148 requests, every SSE complete, A exits by itself in ~1 s.
+Balancer restart (kill -9): ~100 ms of refused connections, then ~200 ms of 502 until the node
+reconnected — to be removed by holding requests (stage 1).
+
+Findings that shape the design:
+
+1. The HTTP/2 graceful shutdown (GOAWAY via `http.Server.Shutdown` + `http2.ConfigureServer`) is
+   not reliable with Go 1.27 / x/net 0.65 (HTTP/2 now inside the standard library): streams of the
+   draining node hung. The drain is our own protocol over a control stream (below).
+2. The balancer never calls into an HTTP/2 client connection under its own lock (`cc.State()`
+   under the registry's mutex blocked all traffic in the prototype): it keeps the node's state
+   (ready, draining, closed) itself.
+3. `http2.Server.ServeConn` does not return when its context is cancelled: the node closes the
+   socket.
+4. WebSocket over HTTP/2 the standard way (extended CONNECT, RFC 8441) is off by default in Go
+   (`GODEBUG=http2xconnect=1`): upgrades go through a tunnel (below), any WebSocket library works.
+
+## Protocol (version 1)
+
+1. Connect. The node dials the balancer's internal listener (`-bus`, `ws://proxy:7070` in
+   production; never published) and sends
+   `GET /node HTTP/1.1`, `Connection: Upgrade`, `Upgrade: grey-node/1`,
+   `Authorization: Bearer <the project's token>`, `X-Node-Instance: <hostname or id, for logs>`.
+   The token is the project's bus token (the `bus.clients` entry of its file, by SHA-256): the
+   node serves the routes `node: <client name>` of that file only. Unknown token: 401.
+   Success: `101 Switching Protocols`, then the connection carries HTTP/2 (prior knowledge) with
+   the **balancer as the client** and the node as the server.
+2. Control. The balancer's first stream is `GET /_node/control`. The node answers 200 and writes
+   lines: `ready` (it serves requests from now), later `draining` (it stops: no new requests).
+   The balancer routes to a node only after `ready`; the end of this stream means the node is gone.
+   After `draining` the **balancer** closes the connection once every answer it sent the node
+   has been read to its end (it counts them; the node cannot know when its last frames left).
+3. Requests. Ordinary HTTP/2 streams with the client's method, path, headers and body, the
+   balancer's `X-Forwarded-For`, `X-Forwarded-Host`, `X-Forwarded-Proto`, `X-Real-IP`, `X-Scheme`
+   and the original `Host` (`:authority`).
+4. Upgrades (WebSocket). A `CONNECT` stream with `X-Node-Tunnel: 1`: its request body and response
+   body are the raw bytes of the client's HTTP/1.1 connection, starting with the client's request.
+   The node serves them with an in-process HTTP/1.1 server (no listener), so handlers that hijack
+   work unchanged.
+5. Drain. On SIGTERM the node writes `draining` and keeps serving what it has until the balancer
+   closes the connection (its own timeout as a safety net, e.g. the container's stop grace period).
+   Stage 1 found that a node closing the socket when its handlers return loses answers still
+   queued for writing.
+6. Balancer side: requests for a node name without a ready node wait up to a hold time (a node
+   restarting, the balancer just started) before 503; a config change that removes a client or
+   changes its token closes its nodes' connections.

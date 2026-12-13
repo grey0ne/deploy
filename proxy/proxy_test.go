@@ -158,7 +158,7 @@ sites:
 	if err != nil {
 		t.Fatal(err)
 	}
-	site := buildTable(map[string]*ParsedFile{"a.yaml": parsed}, NewTransports()).hosts["a.com"]
+	site := buildTable(map[string]*ParsedFile{"a.yaml": parsed}, NewTransports(), NewNodeRegistry()).hosts["a.com"]
 	cases := map[string]string{
 		"/api":            "api",
 		"/api/":           "api",
