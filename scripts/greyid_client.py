@@ -12,12 +12,16 @@ are written into env.prod; ``deployprod`` then hands them to the containers.
 redirect URIs on the dev domain (PROJECT_DOMAIN of env.dev), written into env.dev. The token is
 read from ~/environment/env.deploy directly (dev commands never load it into the environment).
 
-An existing client is never touched: its secret cannot be read back, only rotated by hand at
-https://id.grey.one/admin/. The secret is never printed.
+An existing client is not touched: its secret cannot be read back. ``--rotate`` (``pc greyidclient
+--rotate``, ``pc greyiddevclient --rotate``) issues a new one (``POST /api/clients/<id>/secret``)
+and writes it into the env file: for a leaked secret, or an env file that lost it. The old secret
+stops working at once — in production the running containers fail sign-ins until ``deployprod``.
+The secret is never printed.
 """
 import json
 import os
 import urllib.error
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 
@@ -57,11 +61,13 @@ def client_request(project_name: str, domain: str, config: GreyIDConfig, name: s
     }
 
 
-def post_client(api_url: str, token: str, payload: dict, timeout: float = 30) -> tuple[int, dict]:
-    """POST /api/clients; the JSON answer also for error statuses (their error_description)."""
+def post_client(api_url: str, token: str, payload: dict | None, timeout: float = 30,
+                path: str = '/api/clients') -> tuple[int, dict]:
+    """POST to the admin API (default: create a client); the JSON answer also for error statuses
+    (their error_description)."""
     request = urllib.request.Request(
-        api_url.rstrip('/') + '/api/clients',
-        data=json.dumps(payload).encode(),
+        api_url.rstrip('/') + path,
+        data=json.dumps(payload if payload is not None else {}).encode(),
         headers={'Authorization': f'Bearer {token}', 'Content-Type': 'application/json', 'Accept': 'application/json'},
         method='POST',
     )
@@ -112,22 +118,49 @@ def ensure_client(
     description = body.get('error_description') or body.get('error') or 'no details'
     if status == 409:
         raise GreyIDClientError(
-            f'The Grey ID client {project_name} already exists and its secret cannot be read back. '
-            f'Rotate the secret at {api_url.rstrip("/")}/admin/clients/{project_name} and put it into {env_name} as '
-            'GREYID_CLIENT_SECRET (GREYID_CLIENT_ID=' + project_name + ')'
+            f'The Grey ID client {project_name} already exists and its secret cannot be read back: '
+            f'issue a new one with `{rotate_command(env_name)}` (the old secret stops working at once)'
         )
+    raise _api_error(status, description)
+
+
+def rotate_command(env_name: str) -> str:
+    return 'pc greyiddevclient --rotate' if env_name == 'env.dev' else 'pc greyidclient --rotate'
+
+
+def _api_error(status: int, description: str) -> GreyIDClientError:
     if status == 401:
-        raise GreyIDClientError(f'Grey ID rejected GREYID_ADMIN_TOKEN ({description}): create a new token with '
-                                '`pc execprod api-token create <name>` in the greyid project')
-    raise GreyIDClientError(f'Grey ID answered {status}: {description}')
+        return GreyIDClientError(f'Grey ID rejected GREYID_ADMIN_TOKEN ({description}): create a new token with '
+                                 '`pc execprod api-token create <name>` in the greyid project')
+    return GreyIDClientError(f'Grey ID answered {status}: {description}')
+
+
+def rotate_secret(*, client_id: str, token: str, api_url: str, save=save_env_option, env_name: str = 'env.prod') -> Result:
+    """A new secret of the client (the old one stops working at once), written into the env file."""
+    if not token:
+        raise GreyIDClientError(f'GREYID_ADMIN_TOKEN is not set in {DEPLOY_ENV_FILE}')
+    status, body = post_client(api_url, token, None, path=f'/api/clients/{urllib.parse.quote(client_id)}/secret')
+    if status == 200 and body.get('client_secret'):
+        save('GREYID_CLIENT_ID', client_id, create=True)
+        save('GREYID_CLIENT_SECRET', str(body['client_secret']), create=True)
+        return Result(True, f'A new secret of the Grey ID client {client_id} is in {env_name} (the old one no longer works)')
+    description = body.get('error_description') or body.get('error') or 'no details'
+    if status == 404:
+        raise GreyIDClientError(f'There is no Grey ID client {client_id}: create it without --rotate')
+    raise _api_error(status, description)
 
 
 def dev_client_id(project_name: str) -> str:
     return f'{project_name}_dev'
 
 
-def ensure_project_client() -> Result:
-    """ensure_client for the current project (env files already loaded by dc)."""
+def ensure_project_client(rotate: bool = False) -> Result:
+    """ensure_client for the current project (env files already loaded by dc); rotate: a new secret
+    of the existing client."""
+    if rotate:
+        return rotate_secret(client_id=project_env.project_name, token=os.environ.get('GREYID_ADMIN_TOKEN', ''),
+                             api_url=os.environ.get('GREYID_API_URL') or DEFAULT_API_URL,
+                             save=lambda key, value, create=False: save_env_option(key, value, PROD_ENV_FILE, create=create))
     return ensure_client(
         project_name=project_env.project_name,
         domain=project_env.project_domain,
@@ -142,9 +175,15 @@ def _env_values(path: str) -> dict[str, str]:
     return parse_env_file(path) if os.path.exists(path) else {}
 
 
-def ensure_dev_client() -> Result:
+def ensure_dev_client(rotate: bool = False) -> Result:
     """ensure_client for development: `<name>_dev` on the dev domain, written into env.dev. The
-    project uses Grey ID when deploy.json says so or env.dev or env.prod has GREYID_CLIENT_ID."""
+    project uses Grey ID when deploy.json says so or env.dev or env.prod has GREYID_CLIENT_ID.
+    rotate: a new secret of the existing dev client."""
+    dev_save = lambda key, value, create=False: save_env_option(key, value, DEV_ENV_FILE, create=create)  # noqa: E731
+    if rotate:
+        return rotate_secret(client_id=dev_client_id(project_env.project_name),
+                             token=_env_values(DEPLOY_ENV_FILE).get('GREYID_ADMIN_TOKEN', ''),
+                             api_url=os.environ.get('GREYID_API_URL') or DEFAULT_API_URL, save=dev_save, env_name='env.dev')
     config = get_deploy_config().greyid
     dev_env = _env_values(DEV_ENV_FILE)
     uses = config.enabled if config.enabled is not None else (
@@ -158,7 +197,7 @@ def ensure_dev_client() -> Result:
         prod_env=dev_env,
         token=_env_values(DEPLOY_ENV_FILE).get('GREYID_ADMIN_TOKEN', ''),
         api_url=os.environ.get('GREYID_API_URL') or DEFAULT_API_URL,
-        save=lambda key, value, create=False: save_env_option(key, value, DEV_ENV_FILE, create=create),
+        save=dev_save,
         env_name='env.dev',
         uses=uses,
     )
@@ -173,16 +212,21 @@ def _run(ensure) -> None:
     (print_status if result.created else print_warning)(result.message)
 
 
-def greyiddevclient() -> None:
-    """pc greyiddevclient"""
-    _run(ensure_dev_client)
+def _rotate_flag(args: list[str], command: str) -> bool:
+    if args not in ([], ['--rotate']):
+        raise SystemExit(f'usage: pc {command} [--rotate]')
+    return args == ['--rotate']
 
 
-def greyidclient() -> None:
-    """pc greyidclient"""
-    try:
-        result = ensure_project_client()
-    except GreyIDClientError as e:
-        print_error(str(e))
-        raise SystemExit(1) from e
-    (print_status if result.created else print_warning)(result.message)
+def greyiddevclient(args: list[str]) -> None:
+    """pc greyiddevclient [--rotate]"""
+    rotate = _rotate_flag(args, 'greyiddevclient')
+    _run(lambda: ensure_dev_client(rotate))
+
+
+def greyidclient(args: list[str]) -> None:
+    """pc greyidclient [--rotate]"""
+    rotate = _rotate_flag(args, 'greyidclient')
+    _run(lambda: ensure_project_client(rotate))
+    if rotate:
+        print_warning('Production still runs with the old secret: sign-ins fail until `pc deployprod`')

@@ -25,14 +25,21 @@ class FakeGreyID(BaseHTTPRequestHandler):
     """POST /api/clients like Grey ID: 401 without the token, 409 for an existing client."""
     existing: set[str] = set()
     requests: list[dict] = []
+    rotations = 0
 
     def do_POST(self) -> None:  # noqa: N802
         body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
         FakeGreyID.requests.append(body)
-        if self.path != '/api/clients':
-            return self._send(404, {'error': 'not_found'})
         if self.headers.get('Authorization') != f'Bearer {TOKEN}':
             return self._send(401, {'error': 'unauthorized', 'error_description': 'unknown token'})
+        if self.path.startswith('/api/clients/') and self.path.endswith('/secret'):
+            client = self.path.split('/')[3]
+            if client not in FakeGreyID.existing:
+                return self._send(404, {'error': 'client_not_found'})
+            FakeGreyID.rotations += 1
+            return self._send(200, {'client_id': client, 'client_secret': f'rotated{FakeGreyID.rotations}-{client}'})
+        if self.path != '/api/clients':
+            return self._send(404, {'error': 'not_found'})
         if body['client_id'] in FakeGreyID.existing:
             return self._send(409, {'error': 'client_exists', 'error_description': 'exists'})
         FakeGreyID.existing.add(body['client_id'])
@@ -88,6 +95,7 @@ class EnsureClientTest(unittest.TestCase):
     def setUp(self) -> None:
         FakeGreyID.existing = set()
         FakeGreyID.requests = []
+        FakeGreyID.rotations = 0
         self.saved: dict[str, str] = {}
 
     def ensure(self, prod_env: dict[str, str], token: str = TOKEN, config: GreyIDConfig = GreyIDConfig(), name: str = 'money'):
@@ -127,7 +135,7 @@ class EnsureClientTest(unittest.TestCase):
         with self.assertRaisesRegex(GreyIDClientError, 'rejected GREYID_ADMIN_TOKEN'):
             self.ensure({'GREYID_CLIENT_ID': ''}, token='wrong')
         FakeGreyID.existing.add('money')
-        with self.assertRaisesRegex(GreyIDClientError, 'already exists.*/admin/clients/money'):
+        with self.assertRaisesRegex(GreyIDClientError, 'already exists.*pc greyidclient --rotate'):
             self.ensure({'GREYID_CLIENT_ID': ''})
         self.assertEqual(self.saved, {})
 
@@ -150,11 +158,17 @@ class EnsureClientTest(unittest.TestCase):
                 self.assertTrue(result.created)
                 self.assertIn('env.dev', result.message)
                 self.assertFalse(greyid_client.ensure_dev_client().created)  # the secret is there now
-                greyid_client.greyiddevclient()
+                greyid_client.greyiddevclient([])
+                # A leaked secret: --rotate writes a new one, never printed.
+                greyid_client.greyiddevclient(['--rotate'])
+                with self.assertRaises(SystemExit):
+                    greyid_client.greyiddevclient(['--force'])
             with open(dev, encoding='utf-8') as f:
                 text = f.read()
             self.assertIn('GREYID_CLIENT_ID=demo_dev\n', text)
-            self.assertIn('GREYID_CLIENT_SECRET=secret-demo_dev\n', text)
+            self.assertIn('GREYID_CLIENT_SECRET=rotated1-demo_dev\n', text)
+            self.assertNotIn('secret-demo_dev', text)
+            self.assertNotIn('rotated1-demo_dev', repr(printed.call_args_list))
             self.assertFalse(os.path.exists(prod))
             self.assertNotIn('secret-demo_dev', repr(printed.call_args_list))
             self.assertNotIn('secret-demo_dev', result.message)
@@ -163,6 +177,22 @@ class EnsureClientTest(unittest.TestCase):
             'redirect_uris': ['https://dev.demo.example.com/complete/greyid/'],
             'post_logout_redirect_uris': ['https://dev.demo.example.com/'],
         })
+
+    def test_rotate(self) -> None:
+        def save(key: str, value: str, create: bool = False) -> None:
+            self.saved[key] = value
+        FakeGreyID.existing.add('money')
+        result = greyid_client.rotate_secret(client_id='money', token=TOKEN, api_url=self.url, save=save)
+        self.assertTrue(result.created)
+        self.assertEqual(self.saved['GREYID_CLIENT_ID'], 'money')
+        self.assertTrue(self.saved['GREYID_CLIENT_SECRET'].startswith('rotated'))
+        self.assertNotIn(self.saved['GREYID_CLIENT_SECRET'], result.message)
+        with self.assertRaisesRegex(GreyIDClientError, 'no Grey ID client nope'):
+            greyid_client.rotate_secret(client_id='nope', token=TOKEN, api_url=self.url, save=save)
+        with self.assertRaisesRegex(GreyIDClientError, 'rejected GREYID_ADMIN_TOKEN'):
+            greyid_client.rotate_secret(client_id='money', token='wrong', api_url=self.url, save=save)
+        with self.assertRaisesRegex(GreyIDClientError, 'GREYID_ADMIN_TOKEN is not set'):
+            greyid_client.rotate_secret(client_id='money', token='', api_url=self.url, save=save)
 
     def test_unreachable(self) -> None:
         with self.assertRaisesRegex(GreyIDClientError, 'unreachable'):

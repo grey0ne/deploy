@@ -84,8 +84,7 @@ COMMANDS: tuple[Command, ...] = (
             f'{DEV}:load_fixtures', compose=True),
     command('greyiddevclient', "The dev OAuth client at Grey ID (PROJECT_NAME_dev on the dev domain, redirect URIs from "
             'deploy.json greyid) when env.dev has no GREYID_CLIENT_SECRET; writes GREYID_CLIENT_ID/SECRET into env.dev '
-            '(never prints the secret)', 'scripts.greyid_client:greyiddevclient',
-            takes_args=False),
+            '(never prints the secret); --rotate: a new secret of the existing client', 'scripts.greyid_client:greyiddevclient'),
     command('test', 'Tests in each backend container (pytest, go test ./...)', f'{DEV}:test', compose=True),
     command('generatetypes', 'OpenAPI types into nextjs_frontend/api/apiTypes.ts', f'{DEV}:generatetypes',
             compose=True, requires='nextjs'),
@@ -150,8 +149,9 @@ COMMANDS: tuple[Command, ...] = (
             'writes DATABASE_* into env.prod', 'scripts.db_user:dbuser', group='Production', env='prod',
             takes_args=False, creates_prod_env=True),
     command('greyidclient', "The project's OAuth client at Grey ID (PROJECT_NAME, redirect URIs from deploy.json greyid) "
-            'when env.prod has no GREYID_CLIENT_SECRET; writes GREYID_CLIENT_ID/SECRET into env.prod (also run by initinfra)',
-            'scripts.greyid_client:greyidclient', group='Production', env='prod', takes_args=False,
+            'when env.prod has no GREYID_CLIENT_SECRET; writes GREYID_CLIENT_ID/SECRET into env.prod (also run by initinfra); '
+            '--rotate: a new secret of the existing client (deployprod then)',
+            'scripts.greyid_client:greyidclient', group='Production', env='prod',
             creates_prod_env=True),
     command('spaces', "The project's DigitalOcean Spaces buckets (the S3_*_BUCKET values of env.prod, private) and its "
             'access key limited to them when env.prod has no S3_ACCESS_KEY_ID; writes S3_ACCESS_KEY_ID/S3_SECRET_KEY '
