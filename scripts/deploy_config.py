@@ -270,6 +270,8 @@ class DeployConfig:
 
 
 _deploy_config: DeployConfig | None = None
+# The environment _deploy_config was read for (components may depend on it).
+_deploy_env: str | None = None
 
 
 def _parse_bool(value, default: bool) -> bool:
@@ -300,8 +302,18 @@ def _dev_enabled(data: dict, name: str, default: bool) -> bool:
     return default
 
 
+ENVIRONMENTS = ('dev', 'prod')
+
+
+def current_environment() -> str:
+    """The environment of the running command: DEPLOY_ENV, set by env_files.load_environment (dev
+    for commands that load no environment)."""
+    env = os.environ.get('DEPLOY_ENV', 'dev')
+    return env if env in ENVIRONMENTS else 'dev'
+
+
 def _section(data: dict, name: str) -> dict | None:
-    """Component section, or None when absent / disabled."""
+    """Component section, or None when absent / disabled (also by its ``environments``)."""
     if name not in data:
         return None
     section = data[name]
@@ -313,6 +325,15 @@ def _section(data: dict, name: str) -> dict | None:
         raise DeployConfigError(f'deploy.json field "{name}" must be an object')
     if not _parse_bool(section.get('enabled'), True):
         return None
+    environments = section.get('environments')
+    if environments is not None:
+        if (not isinstance(environments, list) or not environments
+                or any(e not in ENVIRONMENTS for e in environments)):
+            raise DeployConfigError(
+                f'deploy.json field "{name}.environments" must be a non-empty list of {", ".join(map(repr, ENVIRONMENTS))}'
+            )
+        if current_environment() not in environments:
+            return None
     return section
 
 
@@ -686,8 +707,8 @@ def _apply_compose_profiles_fallback(config: DeployConfig) -> DeployConfig:
 
 
 def load_deploy_config() -> DeployConfig:
-    global _deploy_config
-    if _deploy_config is not None:
+    global _deploy_config, _deploy_env
+    if _deploy_config is not None and _deploy_env == current_environment():
         return _deploy_config
 
     data = _read_deploy_json()
@@ -736,7 +757,7 @@ def load_deploy_config() -> DeployConfig:
     )
     config = _apply_compose_profiles_fallback(config)
     _validate_components(config)
-    _deploy_config = config
+    _deploy_config, _deploy_env = config, current_environment()
     return _deploy_config
 
 

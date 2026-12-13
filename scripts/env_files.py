@@ -137,5 +137,7 @@ def ensure_prod_env_file() -> bool:
 
 
 def load_environment(kind: EnvKind) -> None:
-    """Load the ``kind`` environment into ``os.environ`` (subprocesses inherit it)."""
+    """Load the ``kind`` environment into ``os.environ`` (subprocesses inherit it). DEPLOY_ENV names
+    it: deploy.json components limited to some ``environments`` follow it."""
     os.environ.update(read_environment(kind, os.environ))
+    os.environ['DEPLOY_ENV'] = kind

@@ -249,6 +249,25 @@ Top level:
 Invalid values, overlapping `paths` of two backends, a missing `nextjs.backend` /
 `default_backend` or celery without Django stop every `dc` command with a readable message.
 
+### A component in one environment (`environments`)
+
+Every component section takes `"environments": ["dev"]` or `["prod"]` (default: both). It is for a
+rewrite of a project: the new component runs in dev while production keeps the old ones, and both
+live in `main`:
+
+```json
+{
+  "django": { "worker_count": 4, "environments": ["prod"] },
+  "nextjs": { "environments": ["prod"] },
+  "go":     { "migrate_command": "app migrate", "environments": ["dev"] }
+}
+```
+
+`pc up` and the other dev commands see only `go` (it serves every path, as the only backend
+without Next.js); `pc deployprod` builds and deploys only `django` and `nextjs`. The switch is
+one change: drop the old sections and the `environments` of the new one. The command's environment
+comes from `DEPLOY_ENV`, set when its env files are loaded (commands that load none are dev).
+
 ### Extra containers
 
 `containers.<name>` runs a ready-made image in dev and production, configured entirely here: deploy
