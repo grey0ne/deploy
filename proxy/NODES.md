@@ -24,7 +24,8 @@ Raw TCP ports of a service (greymail SMTP/IMAP) are not affected.
 |---|---|---|
 | 0 | Prototype and measurements: HTTP/2 over the node's connection, SSE, 50 MB uploads, cancellation, WebSocket, load, rollout, balancer restart | done (2026-12-14) |
 | 1 | Balancer: node registry, route type `node:` next to `upstream:`, authentication by the project's token, drain protocol, request holding, WebSocket tunnel, logs | done: proxy 0.4.0 (`nodes.go`, `nodes_test.go`) |
-| 2 | go_utils `nodex`: connect and register, serve an `http.Handler`, drain on SIGTERM; the bus on the same connection (busx API unchanged); `app.Main` serves through it | planned |
+| 2 | go_utils `nodex`: connect and register, serve an `http.Handler`, drain on SIGTERM; `httpx.Serve` serves through it when `NODE_URL` is set | done: go_utils `nodex` (standard library only) |
+| 2b | The bus on the node's connection (busx API unchanged): needs node-initiated streams, which the proxy-as-client direction does not give | deferred: busx keeps its own WebSocket |
 | 3 | deploy: `go.transport: "node"`, one token per project, rollout waits for registration, no ports; pilots money → odaq (WebSocket) → cloud (large files) → greymail (bus, own TCP ports) | planned |
 | 4 | Metrics and `/health`: metrics over the connection, `http_sd_configs` from the balancer for VictoriaMetrics, `/health` answered from the registry; no METRICS_ADDR listener | planned |
 | 5 | Every Go project; remove `httpx.Serve`, `metricsx.Serve` and the Go `upstream:` routes | planned |
@@ -63,6 +64,23 @@ Findings that shape the design:
    socket.
 4. WebSocket over HTTP/2 the standard way (extended CONNECT, RFC 8441) is off by default in Go
    (`GODEBUG=http2xconnect=1`): upgrades go through a tunnel (below), any WebSocket library works.
+
+## Stage 2 findings (go_utils nodex)
+
+1. The node needs no x/net: the standard library's `http.Server` with
+   `Protocols.SetUnencryptedHTTP2(true)` serves HTTP/2 with prior knowledge on the upgraded
+   connection (handed to it through a one-connection listener).
+2. The standard library's HTTP/2 **client** does not return the response of a `CONNECT` with a
+   streamed body; the proxy uses x/net's client, which does (checked end to end with a WebSocket
+   library through the real proxy).
+3. A tunnel's stream must support read deadlines: when a handler hijacks (a WebSocket upgrade),
+   the HTTP/1.1 server interrupts its background read with a past deadline and waits for that read
+   to return; a no-op `SetReadDeadline` hangs the upgrade (timing dependent).
+4. The node detects a vanished proxy by a read deadline of 75 s renewed by every read (the proxy
+   pings an idle connection every 30 s).
+5. Measured end to end with the real proxy 0.4.0: 400 of 400 requests while one of two nodes
+   drained and a third joined; WebSocket echo through the tunnel; the drained node exits as soon as
+   the proxy closes its connection.
 
 ## Protocol (version 1)
 
