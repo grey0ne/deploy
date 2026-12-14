@@ -137,6 +137,9 @@ S3_ACL=public-read
 NEXT_TELEMETRY_DISABLED=1
 ```
 
+- A Go backend's `SECRET_KEY` (its one secret, go_utils `secretkey`) is generated into `env.dev` by
+  the first `pc up` and into `env.prod` by the first `deployprod`; never set it by hand unless moving
+  an existing value.
 - Dev Postgres and MinIO are shared by all projects (`dev-postgres`, `dev-minio`); `pc up` creates
   the project's role, database and MinIO user (README: *Shared dev Postgres and MinIO*).
 - `S3_SIGNATURE_VERSION=s3v4`: current MinIO rejects writes signed with the legacy `s3` (v2)

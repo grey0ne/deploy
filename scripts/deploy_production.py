@@ -27,6 +27,7 @@ from scripts.release import release_version, update_version
 from scripts.docker_compose import render_production_compose_file
 from scripts.bus import ensure_token as ensure_bus_token, project_bus_section
 from scripts.proxy.configuration import config_file_name, ports_section, prod_sites, render_sites
+from scripts.secret_key import ensure_secret_key
 
 
 # proxy -check itself takes well under a second; the rest is a possible pull of the image
@@ -179,6 +180,9 @@ def deploy_production():
     if config.bus_client:
         # Into env.prod before it is copied: the containers connect with it
         ensure_bus_token(PROD_ENV_FILE)
+    if config.go.enabled:
+        # Into env.prod before it is copied: the Go backend derives its keys from it
+        ensure_secret_key(PROD_ENV_FILE)
     # The registry is asked whether the balancer image must be rebuilt (also before the bump)
     login_registry()
     proxy_plan = plan_proxy_image()

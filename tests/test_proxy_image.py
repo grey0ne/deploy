@@ -151,7 +151,7 @@ class DeployOrderTest(unittest.TestCase):
             plan_image=record('plan hostmetrics', plan), build_image=record('build hostmetrics'),
             push_image=record('push hostmetrics'),
         )
-        with mock.patch.multiple(deploy_production, **patches, hostmetrics=hostmetrics), \
+        with mock.patch.multiple(deploy_production, **patches, hostmetrics=hostmetrics, ensure_secret_key=mock.Mock()), \
                 mock.patch.object(deploy_production, 'release_version', side_effect=RuntimeError('stop')):
             with self.assertRaises(RuntimeError):
                 deploy_production.deploy_production()
@@ -164,6 +164,7 @@ class DeployOrderTest(unittest.TestCase):
             deploy_production,
             check_registry_config=mock.Mock(), login_registry=mock.Mock(),
             plan_proxy_image=mock.Mock(side_effect=EnvConfigError('bump PROXY_VERSION')), update_version=bump,
+            ensure_secret_key=mock.Mock(),
         ):
             with self.assertRaises(EnvConfigError):
                 deploy_production.deploy_production()
