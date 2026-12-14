@@ -70,6 +70,20 @@ class ComponentEnvironmentsTest(unittest.TestCase):
         with in_env('prod'):
             self.assertEqual(load(path_data).components, ('django', 'nextjs'))
 
+    def test_services_follow_their_environments(self) -> None:
+        data = {**MIGRATION, 'services': {'celery': {'enabled': True, 'environments': ['prod']}}}
+        with in_env('dev'):
+            config = load(data)
+        self.assertFalse(config.celery_enabled)
+        self.assertFalse(config.needs_redis())
+        with in_env('prod'):
+            config = load(data)
+        self.assertTrue(config.celery_enabled)
+        self.assertTrue(config.needs_redis())
+        for value in ([], ['staging']):
+            with self.subTest(value=value), self.assertRaises(DeployConfigError):
+                load({'django': {}, 'services': {'celery': {'environments': value}}})
+
     def test_load_environment_names_it(self) -> None:
         with mock.patch.object(env_files, 'read_environment', return_value={}):
             env_files.load_environment('prod')

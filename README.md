@@ -267,7 +267,8 @@ live in `main`:
 
 `pc up` and the other dev commands see only `go` (it serves every path, as the only backend
 without Next.js); `pc deployprod` builds and deploys only `django` and `nextjs`. The switch is
-one change: drop the old sections and the `environments` of the new one; `pc deployprod` removes
+one change: drop the old sections and the `environments` of the new one (a service of the old
+components takes `environments` too: `"services": {"celery": {"enabled": true, "environments": ["prod"]}}`); `pc deployprod` removes
 the services of the dropped components from the stack (`docker stack deploy --prune`). The command's environment
 comes from `DEPLOY_ENV`, set when its env files are loaded (commands that load none are dev).
 

@@ -324,7 +324,9 @@ def _service_enabled(data: dict, name: str, default: bool) -> bool:
     if isinstance(entry, bool):
         return entry
     if isinstance(entry, dict):
-        return _parse_bool(entry.get('enabled'), default)
+        # A service of the old components during a rewrite: "environments" like a component's
+        in_environment = _in_environments(entry, f'services.{name}')
+        return _parse_bool(entry.get('enabled'), default) and in_environment
     return default
 
 
@@ -361,16 +363,22 @@ def _section(data: dict, name: str) -> dict | None:
         raise DeployConfigError(f'deploy.json field "{name}" must be an object')
     if not _parse_bool(section.get('enabled'), True):
         return None
-    environments = section.get('environments')
-    if environments is not None:
-        if (not isinstance(environments, list) or not environments
-                or any(e not in ENVIRONMENTS for e in environments)):
-            raise DeployConfigError(
-                f'deploy.json field "{name}.environments" must be a non-empty list of {", ".join(map(repr, ENVIRONMENTS))}'
-            )
-        if current_environment() not in environments:
-            return None
+    if not _in_environments(section, name):
+        return None
     return section
+
+
+def _in_environments(section: dict, field: str) -> bool:
+    """The section's ``environments`` (absent: every environment) include the running one."""
+    environments = section.get('environments')
+    if environments is None:
+        return True
+    if (not isinstance(environments, list) or not environments
+            or any(e not in ENVIRONMENTS for e in environments)):
+        raise DeployConfigError(
+            f'deploy.json field "{field}.environments" must be a non-empty list of {", ".join(map(repr, ENVIRONMENTS))}'
+        )
+    return current_environment() in environments
 
 
 def _str_list(

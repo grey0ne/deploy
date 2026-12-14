@@ -325,6 +325,18 @@
           "properties": {
             "enabled": {
               "type": "boolean"
+            },
+            "environments": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "enum": [
+                  "dev",
+                  "prod"
+                ]
+              },
+              "description": "The environments of the service (default: all), like a component's: the old components' services during a rewrite"
             }
           }
         },
@@ -333,6 +345,18 @@
           "properties": {
             "enabled": {
               "type": "boolean"
+            },
+            "environments": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "enum": [
+                  "dev",
+                  "prod"
+                ]
+              },
+              "description": "The environments of the service (default: all), like a component's: the old components' services during a rewrite"
             }
           }
         }
