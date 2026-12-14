@@ -192,21 +192,33 @@ func logRequests(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		recorder := &statusRecorder{ResponseWriter: w}
+		// The line is written also when the handler aborts the response (http.ErrAbortHandler:
+		// ReverseProxy when the upstream's body breaks off), with aborted=true: otherwise the
+		// request behind "ReverseProxy read error during body copy" is nowhere in the log.
+		defer func() {
+			recovered := recover()
+			status := recorder.status
+			if status == 0 {
+				status = http.StatusOK
+			}
+			attrs := []any{
+				"host", r.Host,
+				"method", r.Method,
+				"uri", r.URL.RequestURI(),
+				"proto", r.Proto,
+				"status", status,
+				"bytes", recorder.bytes,
+				"duration", time.Since(start).Round(time.Millisecond),
+				"ip", clientIP(r),
+			}
+			if recovered == nil {
+				slog.Info("request", attrs...)
+				return
+			}
+			slog.Warn("request", append(attrs, "aborted", true)...)
+			panic(recovered)
+		}()
 		next.ServeHTTP(recorder, r)
-		status := recorder.status
-		if status == 0 {
-			status = http.StatusOK
-		}
-		slog.Info("request",
-			"host", r.Host,
-			"method", r.Method,
-			"uri", r.URL.RequestURI(),
-			"proto", r.Proto,
-			"status", status,
-			"bytes", recorder.bytes,
-			"duration", time.Since(start).Round(time.Millisecond),
-			"ip", clientIP(r),
-		)
 	})
 }
 

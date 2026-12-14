@@ -14,6 +14,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"io"
+	"log/slog"
 	"math/big"
 	"net"
 	"net/http"
@@ -21,6 +22,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -511,3 +513,53 @@ func TestWebSocketUpgrade(t *testing.T) {
 		t.Fatalf("got %q, %v", line, err)
 	}
 }
+
+// An upstream that breaks its response off (a server's write timeout): ReverseProxy aborts the
+// response, and the request is still logged, as a warning with aborted=true.
+func TestAbortedRequestLogged(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, buf, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			return
+		}
+		buf.WriteString("HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\npartial") //nolint:errcheck
+		buf.Flush()                                                              //nolint:errcheck
+		conn.Close()
+	}))
+	defer upstream.Close()
+	var logs strings.Builder
+	var mu sync.Mutex
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(writerFunc(func(p []byte) (int, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return logs.Write(p)
+	}), nil)))
+	defer slog.SetDefault(previous)
+	proxy := newTestProxy(t, siteYAML("a.com", upstream.URL))
+	front := httptest.NewServer(proxy.HTTPSHandler())
+	defer front.Close()
+	req, _ := http.NewRequest("GET", front.URL+"/stream", nil)
+	req.Host = "a.com"
+	if resp, err := http.DefaultClient.Do(req); err == nil {
+		io.ReadAll(resp.Body) //nolint:errcheck
+		resp.Body.Close()
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		mu.Lock()
+		text := logs.String()
+		mu.Unlock()
+		if strings.Contains(text, "level=WARN msg=request host=a.com method=GET uri=/stream") && strings.Contains(text, "aborted=true") {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no aborted request line:\n%s", text)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }

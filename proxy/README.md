@@ -3,7 +3,8 @@
 Reverse proxy in front of the projects, dev and production: TLS termination, routing by domain
 and path prefix to upstream containers, WebSocket upgrades, streamed responses (server-sent
 events), gzip of uncompressed text responses, request body limits, one access log line per
-request. Go, two dependencies (`golang.org/x/crypto/acme/autocert`, `go.yaml.in/yaml/v3`).
+request (`msg=request`; a response the upstream broke off mid-body is a warning with
+`aborted=true`, next to httputil's "ReverseProxy read error during body copy"). Go, two dependencies (`golang.org/x/crypto/acme/autocert`, `go.yaml.in/yaml/v3`).
 
 ## Sites
 
