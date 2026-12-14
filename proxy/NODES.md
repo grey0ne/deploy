@@ -29,6 +29,7 @@ Raw TCP ports of a service (greymail SMTP/IMAP) are not affected.
 | 3 | deploy: `go.transport: "node"`, one token per project, rollout waits for registration, no ports; pilots money → odaq (WebSocket) → cloud (large files) → greymail (bus, own TCP ports) | deploy done (`go.transport`, ready-file healthcheck, start-first); pilots pending |
 | 3b | TCP ports of the nodes (SMTP, IMAP): the proxy listens and carries connections over port streams; TLS from the first byte terminated by the proxy; deploy publishes the ports on the balancer | done: proxy 0.6.0 (`ports.go`), go_utils `nodex.Listen`/`ListenTCP`, `go.ports` with transport node |
 | 3c | SMTP STARTTLS terminated by the proxy (`protocol: smtp`) | done: proxy 0.6.0 (`smtp.go`); greymail drops its own TLS with the pilot |
+| 3d | Pilot greymail (HTTP, bus, SMTP 25 with STARTTLS, IMAPS 993 through the proxy) | in production since 2026-12-14 (proxy 0.6.0, go_utils v0.24.1); the switch cost ~30 s of mail (ports republished on the proxy after the old container stopped) |
 | 4 | Metrics and `/health`: metrics over the connection, `http_sd_configs` from the balancer for VictoriaMetrics, `/health` answered from the registry; no METRICS_ADDR listener | planned |
 | 5 | Every Go project; remove `httpx.Serve`, `metricsx.Serve` and the Go `upstream:` routes | planned |
 | 6 | Python projects: stay on HTTP upstreams, or an ASGI adapter | to decide |
@@ -113,6 +114,10 @@ Findings that shape the design:
    again with EHLO, so the node sees an ordinary session (checked with go-smtp behind
    `nodex.ListenTCP` and `net/smtp` as the client: 200 of 200 parallel sessions, half with TLS;
    300 of 300 while the node was replaced).
+
+4. Production (greymail): the proxy sees the clients' real addresses on the node ports (host
+   mode); a read of a port connection after its Close must fail like a closed socket's
+   (net.ErrClosed), or servers log the stream's error ("body closed by handler") as a failure.
 
 ## Protocol (version 1)
 
