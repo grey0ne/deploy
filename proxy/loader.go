@@ -18,7 +18,7 @@ func loadDir(dir string, previous map[string]*ParsedFile, certs *CertFiles) (acc
 		return nil, nil, err
 	}
 	accepted = map[string]*ParsedFile{}
-	owners := &fileOwners{domains: map[string]string{}, busNames: map[string]string{}, busTokens: map[[32]byte]string{}}
+	owners := &fileOwners{domains: map[string]string{}, busNames: map[string]string{}, busTokens: map[[32]byte]string{}, ports: map[int]string{}}
 	accept := func(name string, file *ParsedFile) {
 		owners.add(name, file)
 		accepted[name] = file
@@ -75,6 +75,7 @@ type fileOwners struct {
 	tunnelClient string
 	busNames     map[string]string
 	busTokens    map[[32]byte]string
+	ports        map[int]string
 }
 
 func (o *fileOwners) add(name string, file *ParsedFile) {
@@ -90,6 +91,9 @@ func (o *fileOwners) add(name string, file *ParsedFile) {
 	for _, client := range file.BusClients {
 		o.busNames[client.Name] = name
 		o.busTokens[client.TokenHash] = name
+	}
+	for _, port := range file.Ports {
+		o.ports[port.Port] = name
 	}
 }
 
@@ -115,6 +119,11 @@ func (o *fileOwners) conflict(file *ParsedFile) error {
 		}
 		if owner, ok := o.busTokens[client.TokenHash]; ok {
 			return fmt.Errorf("bus client %s: its token is the token of a client in %s", client.Name, owner)
+		}
+	}
+	for _, port := range file.Ports {
+		if owner, ok := o.ports[port.Port]; ok {
+			return fmt.Errorf("port %d is already served by %s", port.Port, owner)
 		}
 	}
 	return nil

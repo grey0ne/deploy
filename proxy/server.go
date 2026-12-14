@@ -40,6 +40,8 @@ type Proxy struct {
 	tunnels *TunnelRegistry
 	// The message bus of the services (served on its own listener, see bus.go).
 	Bus *Bus
+	// TCP ports served by nodes (ports.go).
+	Ports *PortListeners
 
 	reloadMu sync.Mutex
 	accepted map[string]*ParsedFile
@@ -68,6 +70,7 @@ func NewProxy(options Options) *Proxy {
 		tunnelDial: (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
 	}
 	p.tunnels.onConnect = p.warmDomains
+	p.Ports = NewPortListeners(p.servePort)
 	p.table.Store(&Table{hosts: map[string]*siteHandler{}})
 	if options.ACMECache != "" {
 		p.acme = &autocert.Manager{
@@ -110,6 +113,11 @@ func (p *Proxy) Reload() {
 		busClients = append(busClients, file.BusClients...)
 	}
 	p.Bus.Update(busClients)
+	var ports []Port
+	for _, file := range accepted {
+		ports = append(ports, file.Ports...)
+	}
+	p.Ports.Update(ports)
 	p.updateTunnelClient(table.tunnelClient)
 	if p.serving.Load() {
 		p.warmACME()
@@ -136,6 +144,7 @@ func (p *Proxy) Watch(ctx context.Context, reload <-chan os.Signal) {
 				p.Reload()
 			} else {
 				p.certs.Refresh(usedCerts(p.table.Load()))
+				p.Ports.Retry()
 			}
 		}
 	}

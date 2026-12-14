@@ -18,7 +18,7 @@ import (
 	"time"
 )
 
-const version = "0.5.0"
+const version = "0.6.0"
 
 func main() {
 	var options Options
@@ -116,6 +116,7 @@ func run(options Options, httpAddr, httpsAddr, busAddr string) error {
 		}
 		go func() { errs <- busServer.Serve(busListener) }()
 	}
+	proxy.Ports.Enable()
 	proxy.StartServing()
 	slog.Info("proxy started", "version", version, "http", httpAddr, "https", httpsAddr, "bus", busAddr, "acme", options.ACMECache != "")
 
@@ -126,6 +127,7 @@ func run(options Options, httpAddr, httpsAddr, busAddr string) error {
 	}
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	proxy.Ports.Close()
 	proxy.Bus.Close()
 	shutdownErr := errors.Join(httpServer.Shutdown(shutdownCtx), httpsServer.Shutdown(shutdownCtx), busServer.Shutdown(shutdownCtx))
 	if err != nil && !errors.Is(err, http.ErrServerClosed) {

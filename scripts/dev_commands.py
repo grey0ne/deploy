@@ -6,6 +6,7 @@ from typing import IO
 
 from scripts.compose.services import DEV_POSTGRES_HOST, DEV_PROXY_IMAGE, backend_internal_url
 from scripts.constants import project_env
+from scripts.compose.renderer import render_dev_balancer_compose
 from scripts.deploy_config import get_deploy_config
 from scripts.dev_balancer import (
     dev_proxy_is_newer, ensure_dev_balancer, generate_dev_certs, running_dev_proxy_image, update_dev_proxy,
@@ -55,6 +56,8 @@ def up(args: list[str]) -> None:
         # Shared by every project: a project with an older deploy submodule must not downgrade it.
         print_status(f'The dev balancer runs {running_dev_proxy_image()}, newer than {DEV_PROXY_IMAGE}: kept')
     else:
+        # The ports of the projects' nodes may have changed with this project's proxy config.
+        render_dev_balancer_compose()
         # --remove-orphans: the nginx container of the previous balancer holds the same ports.
         run(balancer_compose('up', '-d', '--remove-orphans'))
     # Shared Postgres/MinIO with the project's accounts, before the backends connect.

@@ -110,6 +110,8 @@ func dialNodeWith(t *testing.T, busURL, token, name string, h http.Handler, with
 			case <-bus.end:
 			case <-r.Context().Done():
 			}
+		case r.Method == http.MethodConnect && r.Header.Get(nodePortHeader) != "":
+			testPortServer(w, r)
 		case r.Method == http.MethodConnect && r.Header.Get(nodeTunnelHeader) != "":
 			w.WriteHeader(http.StatusOK)
 			w.(http.Flusher).Flush()

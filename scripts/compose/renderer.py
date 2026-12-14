@@ -58,7 +58,8 @@ def render_prod_compose(
 
 def render_dev_balancer_compose() -> str:
     print_status('Rendering dev balancer compose')
-    return _write_compose('dev_balancer.yml', build_dev_balancer_compose())
+    from scripts import balancer_ports
+    return _write_compose('dev_balancer.yml', build_dev_balancer_compose(balancer_ports.registered_dev()))
 
 
 def render_dev_shared_compose() -> str:
@@ -67,7 +68,8 @@ def render_dev_shared_compose() -> str:
 
 def render_prod_balancer_compose() -> str:
     print_status('Rendering prod balancer compose')
-    return _write_compose('prod_balancer.yml', build_prod_balancer_compose())
+    from scripts import balancer_ports
+    return _write_compose('prod_balancer.yml', build_prod_balancer_compose(balancer_ports.registered_prod()))
 
 
 def render_compose(target: ComposeTarget, **kwargs) -> str:

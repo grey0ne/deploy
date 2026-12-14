@@ -5,6 +5,7 @@ Run from the project root: python3.15 -m unittest discover deploy/tests
 """
 import os
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -12,7 +13,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.environ.setdefault('PROJECT_NAME', 'demo')
 os.environ.setdefault('PROJECT_DOMAIN', 'demo.example.com')
 
-from scripts import bus, deploy_production  # noqa: E402
+from scripts import balancer_ports, bus, deploy_production  # noqa: E402
 from scripts.compose import services  # noqa: E402
 from scripts.constants import project_env  # noqa: E402
 from scripts.deploy_config import (  # noqa: E402
@@ -22,6 +23,9 @@ from scripts.proxy import configuration  # noqa: E402
 
 NODE = DeployConfig(go=GoConfig(enabled=True, transport='node'), default_backend='go')
 HTTP = DeployConfig(go=GoConfig(enabled=True), default_backend='go')
+PORTS = DeployConfig(go=GoConfig(enabled=True, transport='node', ports=(
+    PortMapping(25, 25, protocol='smtp', tls=True), PortMapping(993, 993, tls=True), PortMapping(2525, 25),
+)), default_backend='go')
 
 
 def go_service(compose: dict) -> dict:
@@ -71,10 +75,11 @@ class ComposeTest(unittest.TestCase):
         self.assertEqual(go['deploy']['update_config']['order'], 'start-first')
         self.assertNotIn('ports', go)
 
-    def test_host_ports_stop_first(self) -> None:
-        config = DeployConfig(go=GoConfig(enabled=True, transport='node', ports=(PortMapping(25, 25),)), default_backend='go')
-        go = go_service(services.build_prod_compose(config, go_image='img'))
-        self.assertEqual(go['deploy']['update_config']['order'], 'stop-first')
+    def test_ports_are_the_balancers(self) -> None:
+        go = go_service(services.build_prod_compose(PORTS, go_image='img'))
+        self.assertNotIn('ports', go)
+        self.assertEqual(go['deploy']['update_config']['order'], 'start-first')
+        self.assertNotIn('ports', go_service(services.build_dev_compose(PORTS)))
 
     def test_dev(self) -> None:
         go = go_service(services.build_dev_compose(NODE))
@@ -85,6 +90,59 @@ class ComposeTest(unittest.TestCase):
         self.assertNotIn('NODE_URL', go.get('environment', {}))
         self.assertNotIn('healthcheck', go)
         self.assertNotIn('deploy', go)
+
+
+class PortsTest(unittest.TestCase):
+    def test_parse(self) -> None:
+        go = _parse_go({'go': {'transport': 'node', 'ports': [
+            25, '2525:25', {'port': 26, 'protocol': 'smtp'}, {'port': 993, 'target': 1993, 'tls': True},
+        ]}})
+        self.assertEqual(go.ports, (
+            PortMapping(25, 25), PortMapping(2525, 25), PortMapping(26, 26, protocol='smtp', tls=True),
+            PortMapping(993, 1993, tls=True),
+        ))
+        for ports in ([{'port': 25, 'protocol': 'http'}], [{'port': 25, 'protocol': 'smtp', 'tls': False}],
+                      [{'port': 25, 'extra': 1}], [{'port': 443}], [{'port': 25, 'target': 'x'}]):
+            with self.subTest(ports=ports), self.assertRaises(DeployConfigError):
+                _parse_go({'go': {'transport': 'node', 'ports': ports}})
+        with self.assertRaises(DeployConfigError):  # the balancer serves tls and smtp: nodes only
+            _parse_go({'go': {'ports': [{'port': 993, 'tls': True}]}})
+
+    def test_section(self) -> None:
+        name, domain = project_env.project_name, project_env.project_domain
+        self.assertEqual(configuration.ports_section(PORTS), [
+            {'port': 25, 'node': name, 'target': 25, 'protocol': 'smtp', 'tls': {'domain': domain}},
+            {'port': 993, 'node': name, 'target': 993, 'tls': {'domain': domain}},
+            {'port': 2525, 'node': name, 'target': 25},
+        ])
+        self.assertIsNone(configuration.ports_section(NODE))
+        self.assertIn('ports:', configuration.render_sites([], None, configuration.ports_section(PORTS)))
+        http_ports = DeployConfig(go=GoConfig(enabled=True, ports=(PortMapping(25, 25),)), default_backend='go')
+        self.assertIsNone(configuration.ports_section(http_ports))
+
+    def test_registry(self) -> None:
+        self.assertEqual(balancer_ports.project_ports(PORTS), [25, 993, 2525])
+        self.assertEqual(balancer_ports.project_ports(HTTP), [])
+        self.assertEqual(balancer_ports.parse('25\n993\n\n25\n80 443 junk 70000\n'), {25, 993})
+        self.assertEqual(balancer_ports.update_flags({25, 110}, {25, 993}), [
+            '--publish-add published=993,target=993,protocol=tcp,mode=host', '--publish-rm 110',
+        ])
+        self.assertEqual(balancer_ports.update_flags({25}, {25}), [])
+        with tempfile.TemporaryDirectory() as directory, \
+                mock.patch.object(balancer_ports.project_env, 'proxy_config_dir', directory):
+            with open(os.path.join(directory, 'other.ports'), 'w') as f:
+                f.write('587\n')
+            balancer_ports.register_dev(PORTS)
+            self.assertEqual(balancer_ports.registered_dev(), (25, 587, 993, 2525))
+            balancer_ports.register_dev(HTTP)
+            self.assertEqual(balancer_ports.registered_dev(), (587,))
+
+    def test_balancer_publishes_them(self) -> None:
+        prod = services.build_prod_balancer_compose((25, 993))['services']['proxy']['ports']
+        self.assertEqual([p['published'] for p in prod], [80, 443, 25, 993])
+        self.assertTrue(all(p['mode'] == 'host' for p in prod))
+        dev = services.build_dev_balancer_compose((25,))['services']['proxy']['ports']
+        self.assertEqual(dev, ['80:80', '443:443', '25:25'])
 
 
 class SwitchTest(unittest.TestCase):

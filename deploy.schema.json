@@ -144,10 +144,21 @@
               {
                 "type": "string",
                 "pattern": "^[0-9]+(:[0-9]+)?$"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "port": {"type": "integer", "minimum": 1, "maximum": 65535},
+                  "target": {"type": "integer", "minimum": 1, "maximum": 65535},
+                  "protocol": {"enum": ["tcp", "smtp"]},
+                  "tls": {"type": "boolean"}
+                },
+                "required": ["port"],
+                "additionalProperties": false
               }
             ]
           },
-          "description": "Raw TCP ports served by the binary itself, published on the host (dev) and the node (production, host mode): 25 or \"2525:25\" (published:target); 80 and 443 belong to the balancer"
+          "description": "Raw TCP ports served by the binary itself: 25 or \"2525:25\" (published:target). With transport http published by the container (host, or the node in host mode); with transport node served by the balancer (proxy ports) and the object form may ask it to terminate TLS (tls) or SMTP STARTTLS (protocol smtp) with the certificate of PROJECT_DOMAIN; 80 and 443 belong to the balancer"
         },
         "migrate_command": {
           "type": "string",

@@ -26,6 +26,7 @@ type FileConfig struct {
 	TunnelServer *TunnelServerConfig `yaml:"tunnel_server"`
 	TunnelClient *TunnelClientConfig `yaml:"tunnel_client"`
 	Bus          *BusConfig          `yaml:"bus"`
+	Ports        []PortConfig        `yaml:"ports"`
 }
 
 // ParsedFile is a validated FileConfig.
@@ -34,6 +35,7 @@ type ParsedFile struct {
 	TunnelServer *TunnelServer
 	TunnelClient *TunnelClient
 	BusClients   []*BusClient
+	Ports        []Port
 }
 
 type SiteConfig struct {
@@ -140,6 +142,19 @@ func ParseFile(data []byte) (*ParsedFile, error) {
 			return nil, fmt.Errorf("bus: %w", err)
 		}
 		parsed.BusClients = clients
+	}
+	for i, portConfig := range config.Ports {
+		port, err := validatePort(portConfig, domains)
+		if err != nil {
+			return nil, fmt.Errorf("ports[%d]: %w", i, err)
+		}
+		if slices.ContainsFunc(parsed.Ports, func(p Port) bool { return p.Port == port.Port }) {
+			return nil, fmt.Errorf("ports[%d]: port %d is listed twice", i, port.Port)
+		}
+		if !slices.ContainsFunc(parsed.BusClients, func(c *BusClient) bool { return c.Name == port.Node }) {
+			return nil, fmt.Errorf("ports[%d]: node %s is not a bus client of this file", i, port.Node)
+		}
+		parsed.Ports = append(parsed.Ports, port)
 	}
 	// A node route is served by the nodes of a client of the same file: a project's file can
 	// send its sites only to its own nodes.

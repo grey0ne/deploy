@@ -8,8 +8,9 @@ from scripts.commands import (
     check_spa_sources, plan_proxy_image,
     copy_to_remote, get_image_hash, update_swarm, check_prod_https, ensure_balancer,
     collect_static, upload_images, login_registry, build_images, deployed_proxy_reference,
+    deployed_proxy_image,
 )
-from scripts import hostmetrics, proxy_version
+from scripts import balancer_ports, hostmetrics, proxy_version
 from scripts.compose.services import (
     PROD_PROXY_SITES_DIR, prod_container_dir, prod_container_files_dir, prod_proxy_image,
 )
@@ -25,7 +26,7 @@ from scripts.deploy_config import DeployConfig, get_deploy_config
 from scripts.release import release_version, update_version
 from scripts.docker_compose import render_production_compose_file
 from scripts.bus import ensure_token as ensure_bus_token, project_bus_section
-from scripts.proxy.configuration import config_file_name, prod_sites, render_sites
+from scripts.proxy.configuration import config_file_name, ports_section, prod_sites, render_sites
 
 
 # proxy -check itself takes well under a second; the rest is a possible pull of the image
@@ -57,7 +58,7 @@ def update_prod_proxy():
     with tempfile.TemporaryDirectory() as tmp:
         local = os.path.join(tmp, name)
         with open(local, 'w', encoding='utf-8') as f:
-            f.write(render_sites(prod_sites(), project_bus_section(PROD_ENV_FILE)))
+            f.write(render_sites(prod_sites(), project_bus_section(PROD_ENV_FILE), ports_section()))
         run_remote_commands([f"mkdir -p {PROD_PROXY_SITES_DIR}"], check=True)
         copy_to_remote(local, staged)
     run_remote_commands([f"""
@@ -233,6 +234,9 @@ def deploy_production():
     # prune: a component dropped from deploy.json (e.g. the old backend after a rewrite) leaves the stack.
     update_swarm(f'{project_env.prod_app_path}/prod.yml', project_env.project_name, f'{get_docker_image_prefix()}-', prune=True)
 
+    if deployed_proxy_image():
+        # After the stack update: a container that published the ports itself has stopped.
+        balancer_ports.register_prod(config)
     update_prod_proxy()
     check_prod_https()
     # The previous images stay in the registry: keep the newest few (never fatal).

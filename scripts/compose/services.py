@@ -35,7 +35,7 @@ CENTRIFUGO_IMAGE = 'centrifugo/centrifugo:v6.10.2'
 # Production: built locally and pushed with the project images; the name has no project in it,
 # so every project of the registry namespace refers to the same balancer image. Bump the version
 # with every change of deploy/proxy: dev rebuilds only a missing tag, deployprod rolls out a new one.
-PROXY_VERSION = '0.5.0'
+PROXY_VERSION = '0.6.0'
 DEV_PROXY_IMAGE = f'deploy-proxy:{PROXY_VERSION}'
 PROXY_DIR = os.path.join(DEPLOY_DIR, 'proxy')
 PROD_BALANCER_DIR = '/app/balancer'
@@ -149,7 +149,7 @@ def dev_go_service(config: DeployConfig) -> dict:
         # (production: deployprod runs go.migrate_command, serve refuses an outdated schema).
         'environment': {'DATABASE_MIGRATE_ON_START': 'true'},
     }
-    if go.ports:
+    if go.ports and not config.go_node:  # a node's ports are the balancer's
         service['ports'] = [_dev_port(mapping) for mapping in go.ports]
     if go.tls_certs:
         service['volumes'].append(f'{project_env.ssl_certs_dir}:{GO_CERTS_MOUNT}:ro')
@@ -339,7 +339,7 @@ def prod_go_service(config: DeployConfig, go_image: str) -> dict:
         'networks': ['prodnet'],
         'env_file': _env_files_prod(),
     }
-    if config.go.ports:
+    if config.go.ports and not config.go_node:  # a node's ports are the balancer's
         service['ports'] = [_node_port(mapping.published, mapping.target) for mapping in config.go.ports]
     if config.go.tls_certs:
         service['volumes'] = [f'{PROD_PROXY_ACME_DIR}:{GO_CERTS_MOUNT}:ro']
@@ -350,8 +350,8 @@ def prod_go_service(config: DeployConfig, go_image: str) -> dict:
         # Longer than nodex's drain (25 s): the balancer finishes the node's requests first.
         service['stop_grace_period'] = GO_NODE_STOP_GRACE
         # The new node registers (healthy) before the old one stops and drains: no request is
-        # lost. Host-mode ports (go.ports) cannot be bound twice: those stop first.
-        service['deploy'] = {'update_config': {'order': 'stop-first' if config.go.ports else 'start-first'}}
+        # lost (its TCP ports are the balancer's, so two tasks never bind the same port).
+        service['deploy'] = {'update_config': {'order': 'start-first'}}
     return {f'{name}-go': service}
 
 
@@ -587,7 +587,8 @@ def build_prod_compose(
     }
 
 
-def build_dev_balancer_compose() -> dict:
+def build_dev_balancer_compose(extra_ports: tuple[int, ...] = ()) -> dict:
+    """``extra_ports``: the TCP ports of the projects' nodes (scripts/balancer_ports.py)."""
     return {
         'name': 'balancer',
         'services': {
@@ -600,7 +601,7 @@ def build_dev_balancer_compose() -> dict:
                     f'{project_env.proxy_config_dir}:/config:ro',
                     f'{project_env.ssl_certs_dir}:/app/ssl:ro',
                 ],
-                'ports': ['80:80', '443:443'],
+                'ports': ['80:80', '443:443', *(f'{port}:{port}' for port in extra_ports)],
                 'networks': ['devnet'],
                 'restart': 'unless-stopped',
             },
@@ -625,7 +626,8 @@ def prod_proxy_image() -> str:
     return f'{project_env.registry_hostname}/{project_env.registry_namespace}/deploy-proxy:{PROXY_VERSION}'
 
 
-def build_prod_balancer_compose() -> dict:
+def build_prod_balancer_compose(extra_ports: tuple[int, ...] = ()) -> dict:
+    """``extra_ports``: the TCP ports of the projects' nodes (scripts/balancer_ports.py)."""
     # Logging applies when the balancer is redeployed (a new PROXY_VERSION), never on its own.
     compose = {
         'services': {
@@ -642,7 +644,7 @@ def build_prod_balancer_compose() -> dict:
                     f'{PROD_PROXY_SITES_DIR}:/config:ro',
                     f'{PROD_PROXY_ACME_DIR}:/acme',
                 ],
-                'ports': [_host_port(80), _host_port(443)],
+                'ports': [_host_port(80), _host_port(443), *(_host_port(port) for port in extra_ports)],
                 'networks': ['prodnet'],
             },
         },

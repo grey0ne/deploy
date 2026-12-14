@@ -17,10 +17,11 @@ from scripts import proxy_version
 # container_name of the dev balancer (compose/services.py build_dev_balancer_compose)
 DEV_PROXY_CONTAINER = 'proxy'
 from scripts.constants import project_env
+from scripts import balancer_ports
 from scripts.deploy_config import get_deploy_config
 from scripts.helpers import run_command
 from scripts.printing import print_status, print_warning
-from scripts.proxy.configuration import DEV_CERTS_MOUNT, config_file_name, dev_sites, render_sites
+from scripts.proxy.configuration import DEV_CERTS_MOUNT, config_file_name, dev_sites, ports_section, render_sites
 
 DEVNET = 'devnet'
 HOSTS_FILE = '/etc/hosts'
@@ -208,7 +209,7 @@ def ensure_dev_certs() -> bool:
 def render_dev_proxy_config() -> str:
     from scripts.bus import project_bus_section
     from scripts.paths import DEV_ENV_FILE
-    return render_sites(dev_sites(), project_bus_section(DEV_ENV_FILE))
+    return render_sites(dev_sites(), project_bus_section(DEV_ENV_FILE), ports_section())
 
 
 def _config_path() -> str:
@@ -331,6 +332,7 @@ def ensure_dev_balancer(*, skip_certs: bool = False) -> None:
             )
     else:
         ensure_dev_certs()
+    balancer_ports.register_dev(get_deploy_config())
     content = render_dev_proxy_config()
     if not _config_changed(content):
         print_status('Proxy config is up to date')

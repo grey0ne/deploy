@@ -133,6 +133,33 @@ A node that says `bus` on its control stream gets a bus stream on the same conne
 client of the message bus like a WebSocket one (same token, namespace and rules; logged
 `via="node <instance>"`).
 
+## Ports
+
+A file may claim TCP ports for the nodes of its bus clients (`ports`, `ports_config.go`,
+`ports.go`); the proxy listens on them (its container must publish them; one that cannot be
+opened is retried) and carries every connection to a ready node over a CONNECT stream with
+`X-Node-Port: <target>` and the client's address in `X-Node-Remote` (go_utils `nodex.Listen`
+turns them into ordinary connections):
+
+```yaml
+ports:
+  - {port: 2525, node: greymail, target: 25}                            # raw bytes
+  - {port: 993, node: greymail, tls: {domain: mail.example.com}}        # TLS terminated here
+  - {port: 25, node: greymail, protocol: smtp, tls: {domain: mail.example.com}}
+```
+
+`tls.domain` is a site domain of the same file: its certificate is served whatever the client
+asks for; the stream carries `X-Node-TLS-Version`, `X-Node-TLS-Cipher`, `X-Node-TLS-Server-Name`.
+`protocol: smtp` (`smtp.go`): the proxy greets as the domain and handles EHLO/HELO, NOOP, RSET,
+QUIT and STARTTLS itself; after the handshake the node gets the decrypted session (its greeting
+is dropped, the client starts again with EHLO); a client without TLS is handed over at its first
+other command (the node's greeting and its reply to the replayed EHLO are dropped). Bytes sent
+together with STARTTLS close the connection (command injection, CVE-2011-0411); at most 20
+commands and lines of 1000 bytes before that. Ports 80, 443 and 7070 are the proxy's own; a
+port belongs to one file. Port streams count as in-flight requests of their node: a draining
+node with long sessions (IMAP IDLE) is closed by its own drain timeout. Logs: `port: listening`,
+`port: connection` (port, node, remote, duration, error).
+
 ## Reloads
 
 The config directory and the certificate files are checked every `-poll` (2s) and on `SIGHUP`;

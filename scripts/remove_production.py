@@ -27,6 +27,8 @@ def removal_script(
     stack = shlex.quote(project_name)
     site_file = f'{sites_dir}/{config_file_name()}'
     staged_site_file = f'{sites_dir}/.{config_file_name()}.new'
+    # The ports it registered (scripts/balancer_ports.py): the next deploy of any project unpublishes them.
+    ports_file = f'{sites_dir}/{project_env.project_name}.ports'
     # Exact repositories: a prefix match would also catch another project named "<name>-...".
     repositories = ' '.join(f'{image_prefix}-{component}' for component in get_args(Component))
     app = shlex.quote(app_path)
@@ -34,7 +36,7 @@ def removal_script(
     return f"""
 set -e
 echo "Removing the proxy sites"
-rm -f {shlex.quote(site_file)} {shlex.quote(staged_site_file)}
+rm -f {shlex.quote(site_file)} {shlex.quote(staged_site_file)} {shlex.quote(ports_file)}
 
 if docker stack ls --format '{{{{.Name}}}}' | grep -qx {stack}; then
     echo "Removing the {project_name} stack"

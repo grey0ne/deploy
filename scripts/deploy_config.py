@@ -105,6 +105,11 @@ class PortMapping:
     """A TCP port of a container published on the host (dev) or on the node (production)."""
     published: int
     target: int
+    # With go.transport "node" the balancer serves the port (proxy `ports`): "tcp" or "smtp"
+    # (the balancer greets and terminates STARTTLS); tls: the balancer terminates TLS with the
+    # certificate of PROJECT_DOMAIN (from the first byte for tcp; always for smtp).
+    protocol: str = 'tcp'
+    tls: bool = False
 
 
 @dataclass(frozen=True)
@@ -436,7 +441,25 @@ def _parse_fastapi(data: dict) -> FastapiConfig:
 
 
 def _parse_port(value, prefix: str) -> PortMapping:
-    """``25`` or ``"2525:25"`` (published:target)."""
+    """``25``, ``"2525:25"`` (published:target) or, for the balancer's ports of a Go node,
+    ``{"port": 25, "target": 25, "protocol": "smtp", "tls": true}``."""
+    if isinstance(value, dict):
+        unknown = set(value) - {'port', 'target', 'protocol', 'tls'}
+        if unknown:
+            raise DeployConfigError(f'deploy.json field "{prefix}" entry has unknown keys: {", ".join(sorted(unknown))}')
+        mapping = _parse_port(value.get('port'), prefix)
+        target = value.get('target', mapping.published)
+        if isinstance(target, bool) or not isinstance(target, int) or not 1 <= target <= 65535:
+            raise DeployConfigError(f'deploy.json field "{prefix}" has an invalid target: {target!r}')
+        protocol = value.get('protocol', 'tcp')
+        if protocol not in ('tcp', 'smtp'):
+            raise DeployConfigError(f'deploy.json field "{prefix}" protocol must be "tcp" or "smtp", got: {protocol!r}')
+        tls = value.get('tls', protocol == 'smtp')
+        if not isinstance(tls, bool):
+            raise DeployConfigError(f'deploy.json field "{prefix}" tls must be true or false')
+        if protocol == 'smtp' and not tls:
+            raise DeployConfigError(f'deploy.json field "{prefix}": protocol "smtp" means STARTTLS by the balancer (tls true)')
+        return PortMapping(published=mapping.published, target=target, protocol=protocol, tls=tls)
     if isinstance(value, bool):
         raise DeployConfigError(f'deploy.json field "{prefix}" has an invalid port: {value!r}')
     if isinstance(value, int):
@@ -481,6 +504,11 @@ def _parse_go(data: dict) -> GoConfig:
     transport = section.get('transport', 'http')
     if transport not in GO_TRANSPORTS:
         raise DeployConfigError(f'deploy.json field "go.transport" must be "http" or "node", got: {transport!r}')
+    if transport != 'node' and any(p.tls or p.protocol != 'tcp' for p in ports):
+        raise DeployConfigError(
+            'deploy.json field "go.ports": "tls" and "protocol" are served by the balancer, '
+            'which needs "go.transport": "node"'
+        )
     return GoConfig(
         enabled=True,
         paths=_str_list(section, 'go', 'paths', _PATH_SEGMENT_RE, DEFAULT_GO_PATHS),

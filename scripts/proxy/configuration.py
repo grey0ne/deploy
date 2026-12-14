@@ -133,11 +133,30 @@ def site_domains(sites: list[dict]) -> list[str]:
     return [domain for site in sites for domain in site['domains']]
 
 
-def render_sites(sites: list[dict], bus: dict | None = None) -> str:
-    """The project's file of the balancer: its sites and, with deploy.json bus, its bus client."""
+def ports_section(config: DeployConfig | None = None) -> list[dict] | None:
+    """The TCP ports the balancer serves for the project's nodes (go.ports with transport node)."""
+    config = config or get_deploy_config()
+    if not config.go_node or not config.go.ports:
+        return None
+    ports = []
+    for mapping in config.go.ports:
+        port: dict = {'port': mapping.published, 'node': project_env.project_name, 'target': mapping.target}
+        if mapping.protocol != 'tcp':
+            port['protocol'] = mapping.protocol
+        if mapping.tls:
+            port['tls'] = {'domain': project_env.project_domain}
+        ports.append(port)
+    return ports
+
+
+def render_sites(sites: list[dict], bus: dict | None = None, ports: list[dict] | None = None) -> str:
+    """The project's file of the balancer: its sites, with deploy.json bus or a Go node its bus
+    client, and its nodes' TCP ports."""
     content: dict = {'sites': sites}
     if bus is not None:
         content['bus'] = bus
+    if ports:
+        content['ports'] = ports
     return HEADER.format(name=project_env.project_name) + dump_yaml(content)
 
 

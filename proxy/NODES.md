@@ -27,6 +27,8 @@ Raw TCP ports of a service (greymail SMTP/IMAP) are not affected.
 | 2 | go_utils `nodex`: connect and register, serve an `http.Handler`, drain on SIGTERM; `httpx.Serve` serves through it when `NODE_URL` is set | done: go_utils `nodex` (standard library only) |
 | 2b | The bus on the node's connection (busx API unchanged): the node says `bus` on the control stream, the proxy opens a full-duplex bus stream | done: proxy 0.5.0, go_utils `nodex.HandleBus`, busx over it with NODE_URL |
 | 3 | deploy: `go.transport: "node"`, one token per project, rollout waits for registration, no ports; pilots money → odaq (WebSocket) → cloud (large files) → greymail (bus, own TCP ports) | deploy done (`go.transport`, ready-file healthcheck, start-first); pilots pending |
+| 3b | TCP ports of the nodes (SMTP, IMAP): the proxy listens and carries connections over port streams; TLS from the first byte terminated by the proxy; deploy publishes the ports on the balancer | done: proxy 0.6.0 (`ports.go`), go_utils `nodex.Listen`/`ListenTCP`, `go.ports` with transport node |
+| 3c | SMTP STARTTLS terminated by the proxy (`protocol: smtp`) | done: proxy 0.6.0 (`smtp.go`); greymail drops its own TLS with the pilot |
 | 4 | Metrics and `/health`: metrics over the connection, `http_sd_configs` from the balancer for VictoriaMetrics, `/health` answered from the registry; no METRICS_ADDR listener | planned |
 | 5 | Every Go project; remove `httpx.Serve`, `metricsx.Serve` and the Go `upstream:` routes | planned |
 | 6 | Python projects: stay on HTTP upstreams, or an ASGI adapter | to decide |
@@ -99,6 +101,19 @@ Findings that shape the design:
   uploads the new file before the stack update, so the new containers are accepted; requests wait
   for the first node (the hold) rather than going to the old port.
 
+## Stage 3b/3c findings
+
+1. Ports need no second connection: a port connection is one more CONNECT stream of the node
+   connection (`X-Node-Port`), authenticated and drained like the rest.
+2. The node's HTTP/2 server panics when a handler's ResponseWriter is written after the handler
+   returned; a service writing to a closed port connection (go-smtp answering QUIT as the stream
+   ends) did that. Port, tunnel and bus streams refuse writes once their handler returns.
+3. SMTP STARTTLS needs no in-band signal: the proxy holds the dialog until the handshake and only
+   then opens the stream with the TLS parameters in its headers; RFC 3207 makes the client start
+   again with EHLO, so the node sees an ordinary session (checked with go-smtp behind
+   `nodex.ListenTCP` and `net/smtp` as the client: 200 of 200 parallel sessions, half with TLS;
+   300 of 300 while the node was replaced).
+
 ## Protocol (version 1)
 
 1. Connect. The node dials the balancer's internal listener (`-bus`, `ws://proxy:7070` in
@@ -135,3 +150,8 @@ Findings that shape the design:
    node is then a client of the bus under its token, with the same rules. The stream is not an
    in-flight request (a draining node is closed without waiting for it). When it ends while the
    connection stays, the node says `bus` again (after 1 s).
+8. Ports. A `CONNECT` stream with `X-Node-Port: <port>` carries one TCP connection the proxy
+   accepted on a port of the node's file: `X-Node-Remote` (client `ip:port`), and when the proxy
+   terminated TLS `X-Node-TLS-Version`, `X-Node-TLS-Cipher`, `X-Node-TLS-Server-Name`; the bodies
+   are the connection's bytes. A node without a listener of the port answers 404. The stream is
+   an in-flight request.
