@@ -71,6 +71,8 @@ class ComposeTest(unittest.TestCase):
         self.assertEqual(go['environment']['NODE_READY_FILE'], bus.NODE_READY_FILE)
         self.assertNotIn('BUS_URL', go['environment'])  # the bus only with deploy.json bus
         self.assertEqual(go['healthcheck']['test'], ['CMD', 'test', '-f', bus.NODE_READY_FILE])
+        # frequent checks (each a process in the container) only while the task starts
+        self.assertEqual((go['healthcheck']['start_interval'], go['healthcheck']['interval']), ('1s', '1h'))
         self.assertEqual(go['stop_grace_period'], services.GO_NODE_STOP_GRACE)
         self.assertEqual(go['deploy']['update_config']['order'], 'start-first')
         self.assertNotIn('ports', go)

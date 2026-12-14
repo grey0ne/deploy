@@ -95,7 +95,8 @@ Findings that shape the design:
   `BUS_TOKEN` (its bus client, written into its proxy file also without `bus.enabled`), routes
   `node: <project>`; no port is routed (the container still listens on METRICS_ADDR until stage 4).
 - Rollout: nodex creates `NODE_READY_FILE` when it first says `ready` (never removed: a proxy
-  restart must not make the container unhealthy); the healthcheck `test -f` makes Swarm's
+  restart must not make the container unhealthy); the healthcheck `test -f` (every 1 s during its
+  60 s start period, then hourly: each check is a process in the container) makes Swarm's
   `start-first` update wait for the new node before it stops the old one, which drains (stop grace
   30 s > nodex's 25 s drain). `stop-first` when the service publishes host ports (greymail).
 - The switch: while the server's proxy file has no `node:` route of the project, `deployprod`

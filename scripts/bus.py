@@ -80,10 +80,16 @@ def node_environment() -> dict[str, str]:
 
 def node_healthcheck() -> dict:
     """Healthy once the node first served: a rolling update starts the new task, waits for it to
-    register at the balancer, then stops the old one (which drains)."""
+    register at the balancer, then stops the old one (which drains). Every check is a process
+    started in the container (Docker has no other kind), so they are frequent only while the
+    task starts (start_interval, Docker 25+); afterwards the file never goes away and an hourly
+    check costs nothing. A node that never registers stays unhealthy: the update pauses and the
+    old task keeps serving."""
     return {
         'test': ['CMD', 'test', '-f', NODE_READY_FILE],
-        'interval': '2s',
+        'start_period': '60s',
+        'start_interval': '1s',
+        'interval': '1h',
         'timeout': '2s',
-        'retries': 30,
+        'retries': 3,
     }
