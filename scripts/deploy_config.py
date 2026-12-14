@@ -18,6 +18,8 @@ from scripts.printing import print_error
 DEPLOY_CONFIG_FILE = os.path.join(PROJECT_DIR, 'deploy.json')
 
 BackendName = Literal['django', 'fastapi', 'go']
+GoTransport = Literal['http', 'node']
+GO_TRANSPORTS: tuple[GoTransport, ...] = ('http', 'node')
 BACKENDS: tuple[BackendName, ...] = ('django', 'fastapi', 'go')
 
 DEFAULT_SERVICES = {
@@ -119,6 +121,10 @@ class GoConfig:
     # Give the container the TLS certificate of PROJECT_DOMAIN: in dev the certificate files of
     # the dev balancer, in production the Let's Encrypt cache of the proxy (read-only).
     tls_certs: bool = False
+    # How the balancer reaches the HTTP server: "http" (an upstream on the container's port) or
+    # "node" (the service connects to the balancer itself, go_utils nodex: NODE_URL, no port;
+    # proxy/NODES.md).
+    transport: GoTransport = 'http'
 
 
 # Names the generated compose files already use for their own services
@@ -221,6 +227,16 @@ class DeployConfig:
     greyid: GreyIDConfig = field(default_factory=GreyIDConfig)
     # The message bus of the balancer (scripts/bus.py): BUS_URL / BUS_TOKEN for the backends.
     bus_enabled: bool = False
+
+    @property
+    def go_node(self) -> bool:
+        """The Go backend is a node of the balancer (go.transport "node")."""
+        return self.go.enabled and self.go.transport == 'node'
+
+    @property
+    def bus_client(self) -> bool:
+        """The project has a client at the balancer (its token, BUS_TOKEN): for the bus or as a node."""
+        return self.bus_enabled or self.go_node
 
     @property
     def backends(self) -> tuple[BackendName, ...]:
@@ -462,6 +478,9 @@ def _parse_go(data: dict) -> GoConfig:
     migrate_command = section.get('migrate_command', '')
     if not isinstance(migrate_command, str):
         raise DeployConfigError('deploy.json field "go.migrate_command" must be a string')
+    transport = section.get('transport', 'http')
+    if transport not in GO_TRANSPORTS:
+        raise DeployConfigError(f'deploy.json field "go.transport" must be "http" or "node", got: {transport!r}')
     return GoConfig(
         enabled=True,
         paths=_str_list(section, 'go', 'paths', _PATH_SEGMENT_RE, DEFAULT_GO_PATHS),
@@ -469,6 +488,7 @@ def _parse_go(data: dict) -> GoConfig:
         ports=ports,
         migrate_command=migrate_command.strip(),
         tls_certs=_parse_bool(section.get('tls_certs'), False),
+        transport=transport,
     )
 
 
@@ -659,6 +679,11 @@ def _validate_components(config: DeployConfig) -> None:
         )
     if config.nextjs.enabled and not backends:
         raise DeployConfigError('deploy.json "nextjs" needs a backend: enable "django", "fastapi" or "go"')
+    if config.go_node and config.nextjs.enabled and config.nextjs.backend == 'go':
+        raise DeployConfigError(
+            'deploy.json "go.transport": "node" leaves the Go backend without a port, '
+            'but "nextjs" calls it directly (BACKEND_INTERNAL_URL): keep "http" for now'
+        )
     if len(backends) > 1:
         for i, first in enumerate(backends):
             for second in backends[i + 1:]:

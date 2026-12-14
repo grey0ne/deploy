@@ -15,7 +15,7 @@ from scripts.compose.services import (
 )
 from scripts.go_format import check_go_format
 from scripts.registry_cleanup import clean_registry
-from scripts.helpers import run_command, run_remote_commands
+from scripts.helpers import remote_command_output, run_command, run_remote_commands
 from scripts.paths import GO_DIR
 from scripts.printing import print_status
 from scripts.constants import (
@@ -72,6 +72,13 @@ def update_prod_proxy():
         fi
         mv {staged} {PROD_PROXY_SITES_DIR}/{name}
     """], check=True)
+
+
+def prod_proxy_routes_nodes() -> bool:
+    """Whether the project's file on the balancer already routes to its nodes."""
+    path = f'{PROD_PROXY_SITES_DIR}/{config_file_name()}'
+    marker = f'node: {project_env.project_name}'
+    return remote_command_output(f'grep -qF {shlex.quote(marker)} {path} && echo yes || true').strip() == 'yes'
 
 
 def _run_in_prod_image(component: str, command: str) -> None:
@@ -168,7 +175,7 @@ def deploy_production():
     if config.go.enabled:
         print_status('Checking the Go sources with gofmt')
         check_go_format(GO_DIR)  # before the version bump: fail without side effects
-    if config.bus_enabled:
+    if config.bus_client:
         # Into env.prod before it is copied: the containers connect with it
         ensure_bus_token(PROD_ENV_FILE)
     # The registry is asked whether the balancer image must be rebuilt (also before the bump)
@@ -217,6 +224,11 @@ def deploy_production():
     hostmetrics.ensure()
 
     run_backend_migrations(config)
+    if config.go_node and not prod_proxy_routes_nodes():
+        # Switching to nodes: the balancer must know the project's nodes (its client and the
+        # `node:` routes) before they start, or they are refused and never become healthy.
+        # Requests wait for the first node (the proxy's hold) instead of reaching the old port.
+        update_prod_proxy()
 
     # prune: a component dropped from deploy.json (e.g. the old backend after a rewrite) leaves the stack.
     update_swarm(f'{project_env.prod_app_path}/prod.yml', project_env.project_name, f'{get_docker_image_prefix()}-', prune=True)

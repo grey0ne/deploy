@@ -14,7 +14,7 @@ from scripts.constants import (
 )
 from scripts.compose.fastapi_image import DEV_DOCKERFILE, FASTAPI_PORT, uvicorn_command
 from scripts.compose.go_image import DEV_DOCKERFILE as GO_DEV_DOCKERFILE, DEV_SOURCE_DIR as GO_SOURCE_DIR, GO_PORT
-from scripts.bus import BUS_PORT, bus_environment
+from scripts.bus import BUS_PORT, bus_environment, node_environment, node_healthcheck
 from scripts.deploy_config import BackendName, ContainerConfig, DeployConfig, PortMapping
 
 DJANGO_PORT = 8000
@@ -35,7 +35,7 @@ CENTRIFUGO_IMAGE = 'centrifugo/centrifugo:v6.10.2'
 # Production: built locally and pushed with the project images; the name has no project in it,
 # so every project of the registry namespace refers to the same balancer image. Bump the version
 # with every change of deploy/proxy: dev rebuilds only a missing tag, deployprod rolls out a new one.
-PROXY_VERSION = '0.4.0'
+PROXY_VERSION = '0.5.0'
 DEV_PROXY_IMAGE = f'deploy-proxy:{PROXY_VERSION}'
 PROXY_DIR = os.path.join(DEPLOY_DIR, 'proxy')
 PROD_BALANCER_DIR = '/app/balancer'
@@ -125,6 +125,10 @@ def _dev_port(mapping: PortMapping) -> str:
     return f'{mapping.published}:{mapping.target}'
 
 
+# A node's stop grace period (prod_go_service).
+GO_NODE_STOP_GRACE = '30s'
+
+
 def dev_go_service(config: DeployConfig) -> dict:
     name = project_env.project_name
     go = config.go
@@ -150,6 +154,8 @@ def dev_go_service(config: DeployConfig) -> dict:
     if go.tls_certs:
         service['volumes'].append(f'{project_env.ssl_certs_dir}:{GO_CERTS_MOUNT}:ro')
         service['environment'].update(_go_tls_environment(dev=True))
+    if config.go_node:
+        service['environment'].update(node_environment())
     return service
 
 
@@ -338,6 +344,14 @@ def prod_go_service(config: DeployConfig, go_image: str) -> dict:
     if config.go.tls_certs:
         service['volumes'] = [f'{PROD_PROXY_ACME_DIR}:{GO_CERTS_MOUNT}:ro']
         service['environment'] = _go_tls_environment(dev=False)
+    if config.go_node:
+        service['environment'] = {**service.get('environment', {}), **node_environment()}
+        service['healthcheck'] = node_healthcheck()
+        # Longer than nodex's drain (25 s): the balancer finishes the node's requests first.
+        service['stop_grace_period'] = GO_NODE_STOP_GRACE
+        # The new node registers (healthy) before the old one stops and drains: no request is
+        # lost. Host-mode ports (go.ports) cannot be bound twice: those stop first.
+        service['deploy'] = {'update_config': {'order': 'stop-first' if config.go.ports else 'start-first'}}
     return {f'{name}-go': service}
 
 

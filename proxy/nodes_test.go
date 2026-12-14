@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -21,14 +22,49 @@ import (
 
 // testNode: a node by the protocol of NODES.md (the real client is go_utils nodex).
 type testNode struct {
-	name     string
+	name string
+	// buses: the bus streams the proxy opened (with withBus: the node says "bus").
+	buses    chan *testNodeBus
 	conn     net.Conn
 	draining chan struct{}
 	inFlight atomic.Int64
 	done     chan struct{}
 }
 
+// testNodeBus: a bus stream as the node sees it.
+type testNodeBus struct {
+	lines *bufio.Scanner
+	w     http.ResponseWriter
+	end   chan struct{}
+}
+
+func (b *testNodeBus) send(t *testing.T, frame busFrame) {
+	t.Helper()
+	data, _ := json.Marshal(frame)
+	if _, err := b.w.Write(append(data, '\n')); err != nil {
+		t.Fatal(err)
+	}
+	b.w.(http.Flusher).Flush()
+}
+
+func (b *testNodeBus) read(t *testing.T) busFrame {
+	t.Helper()
+	if !b.lines.Scan() {
+		t.Fatalf("bus stream ended: %v", b.lines.Err())
+	}
+	var frame busFrame
+	if err := json.Unmarshal(b.lines.Bytes(), &frame); err != nil {
+		t.Fatal(err)
+	}
+	return frame
+}
+
 func dialNode(t *testing.T, busURL, token, name string, h http.Handler) (*testNode, error) {
+	t.Helper()
+	return dialNodeWith(t, busURL, token, name, h, false)
+}
+
+func dialNodeWith(t *testing.T, busURL, token, name string, h http.Handler, withBus bool) (*testNode, error) {
 	t.Helper()
 	conn, err := net.Dial("tcp", strings.TrimPrefix(busURL, "http://"))
 	if err != nil {
@@ -46,12 +82,15 @@ func dialNode(t *testing.T, busURL, token, name string, h http.Handler) (*testNo
 		conn.Close()
 		return nil, fmt.Errorf("upgrade: %s", resp.Status)
 	}
-	n := &testNode{name: name, conn: conn, draining: make(chan struct{}), done: make(chan struct{})}
+	n := &testNode{name: name, conn: conn, draining: make(chan struct{}), done: make(chan struct{}), buses: make(chan *testNodeBus, 4)}
 	h1 := &http.Server{Handler: h}
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == nodeControlPath:
 			fmt.Fprint(w, "ready\n")
+			if withBus {
+				fmt.Fprint(w, "bus\nbus\n") // repeated: still one stream
+			}
 			w.(http.Flusher).Flush()
 			select {
 			case <-n.draining:
@@ -61,6 +100,16 @@ func dialNode(t *testing.T, busURL, token, name string, h http.Handler) (*testNo
 			fmt.Fprint(w, "draining\n")
 			w.(http.Flusher).Flush()
 			<-r.Context().Done() // the proxy closes the connection when our answers are read
+		case r.URL.Path == nodeBusPath && r.Method == http.MethodPost:
+			w.WriteHeader(http.StatusOK)
+			w.(http.Flusher).Flush()
+			lines := bufio.NewScanner(r.Body)
+			bus := &testNodeBus{lines: lines, w: w, end: make(chan struct{})}
+			n.buses <- bus
+			select {
+			case <-bus.end:
+			case <-r.Context().Done():
+			}
 		case r.Method == http.MethodConnect && r.Header.Get(nodeTunnelHeader) != "":
 			w.WriteHeader(http.StatusOK)
 			w.(http.Flusher).Flush()
@@ -436,5 +485,66 @@ func TestNodeDrainWithoutErrors(t *testing.T) {
 	}
 	if errors.Is(ctx.Err(), context.Canceled) {
 		t.Fatal("unexpected")
+	}
+}
+
+// The bus over a node's connection: the node says "bus" (twice: one stream), the proxy opens a
+// bus stream, and the node is a client of the bus like a WebSocket one, with the same rules.
+func TestNodeBus(t *testing.T) {
+	env := newNodeEnv(t)
+	node, err := dialNodeWith(t, env.busTS.URL, tokenMail, "a", nodeApp("a"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var bus *testNodeBus
+	select {
+	case bus = <-node.buses:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no bus stream opened")
+	}
+	bus.send(t, busFrame{Type: "subscribe", Channel: "greymail.mailbox", ID: 1})
+	if f := bus.read(t); f.Type != "ack" || f.ID != 1 {
+		t.Fatalf("subscribe: %+v", f)
+	}
+	ws, _, err := dialBus(t, httptest.NewServer(env.bus), tokenMail) // another instance, over WebSocket
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e := ws.call(busFrame{Type: "subscribe", Channel: "greymail.mailbox"}); e != "" {
+		t.Fatal(e)
+	}
+	if e := ws.call(busFrame{Type: "publish", Channel: "greymail.mailbox", Data: json.RawMessage("{\"id\":\n 7}")}); e != "" {
+		t.Fatal(e)
+	}
+	if f := bus.read(t); f.Type != "message" || f.Channel != "greymail.mailbox" || string(f.Data) != `{"id":7}` {
+		t.Fatalf("delivered to the node: %+v", f)
+	}
+	bus.send(t, busFrame{Type: "publish", Channel: "greymail.mailbox", Data: json.RawMessage(`{"id":8}`)})
+	if f, err := ws.read(); err != nil || f.Type != "message" || string(f.Data) != `{"id":8}` {
+		t.Fatalf("delivered from the node: %+v %v", f, err)
+	}
+	bus.send(t, busFrame{Type: "publish", Channel: "money.x", Data: json.RawMessage(`1`), ID: 2})
+	if f := bus.read(t); f.Type != "error" || f.ID != 2 || !strings.Contains(f.Error, "not allowed") {
+		t.Fatalf("foreign publish: %+v", f)
+	}
+	select {
+	case <-node.buses:
+		t.Fatal("a second bus stream for a repeated \"bus\"")
+	case <-time.After(100 * time.Millisecond):
+	}
+	// The node goes away: its bus connection with it.
+	node.conn.Close()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		env.bus.mu.Lock()
+		subscribers := len(env.bus.subs["greymail.mailbox"])
+		env.bus.mu.Unlock()
+		if subscribers == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d subscribers after the node left", subscribers)
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }

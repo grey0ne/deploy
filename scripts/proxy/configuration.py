@@ -35,7 +35,11 @@ def _component_url(component: str, config: DeployConfig) -> str:
 
 
 def _route(component: str, paths: list[str], config: DeployConfig) -> dict:
-    route: dict = {'paths': paths, 'upstream': _component_url(component, config)}
+    if component == 'go' and config.go_node:
+        # Served by the project's nodes (go_utils nodex), registered with its bus client's token.
+        route: dict = {'paths': paths, 'node': project_env.project_name}
+    else:
+        route = {'paths': paths, 'upstream': _component_url(component, config)}
     if component in _TIMEOUTS:
         route['timeout'] = _TIMEOUTS[component]
     return route

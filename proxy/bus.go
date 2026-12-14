@@ -1,11 +1,14 @@
 package main
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"sort"
@@ -27,6 +30,11 @@ import (
 // rather than silently losing messages, so a client knows that after every (re)connect it may
 // have missed some and resyncs. A reload that changes or removes a client's access closes its
 // connections; they reconnect with the new access.
+//
+// The transport: a WebSocket on /bus, or, for a node (nodes.go), a bus stream on its node
+// connection: a full-duplex HTTP/2 stream the proxy opens when the node says "bus" on its control
+// stream (request body: the proxy's frames, response body: the node's, one per line). Both are a
+// busWire; the rules are the same.
 //
 // Frames are JSON text messages:
 //
@@ -62,7 +70,7 @@ type Bus struct {
 
 type busConn struct {
 	client *BusClient
-	ws     *websocket.Conn
+	wire   busWire
 	send   chan []byte
 	subs   map[string]bool // guarded by Bus.mu
 	cancel context.CancelFunc
@@ -78,12 +86,14 @@ type busFrame struct {
 }
 
 func NewBus() *Bus {
-	return &Bus{
+	b := &Bus{
 		Nodes:   NewNodeRegistry(),
 		clients: map[[32]byte]*BusClient{},
 		conns:   map[*busConn]struct{}{},
 		subs:    map[string]map[*busConn]struct{}{},
 	}
+	b.Nodes.bus = b
+	return b
 }
 
 // Update replaces the clients of the config. Connections of a client that is gone or whose
@@ -185,34 +195,39 @@ func (b *Bus) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ws.SetReadLimit(maxBusFrame)
+	b.serve(client, wsWire{ws}, r.RemoteAddr, "websocket")
+}
+
+// serve runs a client's connection until it ends.
+func (b *Bus) serve(client *BusClient, wire busWire, remote, via string) {
 	ctx, cancel := context.WithCancel(context.Background())
-	conn := &busConn{client: client, ws: ws, send: make(chan []byte, busSendBuffer), subs: map[string]bool{}, cancel: cancel}
+	conn := &busConn{client: client, wire: wire, send: make(chan []byte, busSendBuffer), subs: map[string]bool{}, cancel: cancel}
 	b.mu.Lock()
 	b.conns[conn] = struct{}{}
 	b.mu.Unlock()
-	slog.Info("bus: connected", "client", client.Name, "token_sha256", hashPrefix(client.TokenHash), "remote", r.RemoteAddr)
+	slog.Info("bus: connected", "client", client.Name, "token_sha256", hashPrefix(client.TokenHash), "remote", remote, "via", via)
 
 	go conn.writeLoop(ctx)
 	go conn.pingLoop(ctx)
-	err = b.readLoop(ctx, conn)
+	err := b.readLoop(ctx, conn)
 	b.remove(conn)
 	conn.close(websocket.StatusNormalClosure, "")
 	status := websocket.CloseStatus(err)
 	if status == -1 && ctx.Err() == nil && !errors.Is(err, context.Canceled) {
-		slog.Info("bus: disconnected", "client", client.Name, "error", err)
+		slog.Info("bus: disconnected", "client", client.Name, "via", via, "error", err)
 	} else {
-		slog.Info("bus: disconnected", "client", client.Name, "status", status)
+		slog.Info("bus: disconnected", "client", client.Name, "via", via, "status", status)
 	}
 }
 
 func (b *Bus) readLoop(ctx context.Context, conn *busConn) error {
 	for {
-		kind, data, err := conn.ws.Read(ctx)
-		if err != nil {
+		data, err := conn.wire.read(ctx)
+		if err != nil && !errors.Is(err, errNotText) {
 			return err
 		}
 		var frame busFrame
-		if kind != websocket.MessageText || json.Unmarshal(data, &frame) != nil {
+		if err != nil || json.Unmarshal(data, &frame) != nil {
 			conn.reply(busFrame{Type: "error", Error: "a JSON text frame expected"})
 			continue
 		}
@@ -327,7 +342,7 @@ func (c *busConn) writeLoop(ctx context.Context) {
 			return
 		case data := <-c.send:
 			writeCtx, cancel := context.WithTimeout(ctx, busWriteTimeout)
-			err := c.ws.Write(writeCtx, websocket.MessageText, data)
+			err := c.wire.write(writeCtx, data)
 			cancel()
 			if err != nil {
 				c.close(websocket.StatusInternalError, "write failed")
@@ -346,7 +361,7 @@ func (c *busConn) pingLoop(ctx context.Context) {
 			return
 		case <-ticker.C:
 			pingCtx, cancel := context.WithTimeout(ctx, busWriteTimeout)
-			err := c.ws.Ping(pingCtx)
+			err := c.wire.ping(pingCtx)
 			cancel()
 			if err != nil {
 				c.close(websocket.StatusPolicyViolation, "no pong")
@@ -361,8 +376,87 @@ func (c *busConn) pingLoop(ctx context.Context) {
 func (c *busConn) close(status websocket.StatusCode, reason string) {
 	c.once.Do(func() {
 		go func() {
-			c.ws.Close(status, reason) //nolint:errcheck
+			c.wire.close(status, reason)
 			c.cancel()
 		}()
 	})
+}
+
+// busWire: the transport of a bus connection.
+type busWire interface {
+	// read returns the next frame; errNotText for a frame that is not text (answered, skipped).
+	read(ctx context.Context) ([]byte, error)
+	write(ctx context.Context, data []byte) error
+	ping(ctx context.Context) error
+	// close ends the connection (the status and reason are the WebSocket's); it may block.
+	close(status websocket.StatusCode, reason string)
+}
+
+var errNotText = errors.New("not a text frame")
+
+type wsWire struct{ ws *websocket.Conn }
+
+func (w wsWire) read(ctx context.Context) ([]byte, error) {
+	kind, data, err := w.ws.Read(ctx)
+	if err == nil && kind != websocket.MessageText {
+		return nil, errNotText
+	}
+	return data, err
+}
+
+func (w wsWire) write(ctx context.Context, data []byte) error {
+	return w.ws.Write(ctx, websocket.MessageText, data)
+}
+
+func (w wsWire) ping(ctx context.Context) error { return w.ws.Ping(ctx) }
+
+func (w wsWire) close(status websocket.StatusCode, reason string) {
+	w.ws.Close(status, reason) //nolint:errcheck
+}
+
+// streamWire: a node's bus stream. Frames are lines (marshalled JSON has no raw newline); the node
+// connection's own pings watch it.
+type streamWire struct {
+	send   *io.PipeWriter // the request body
+	lines  *bufio.Scanner // the response body
+	cancel context.CancelFunc
+}
+
+func newStreamWire(send *io.PipeWriter, body io.Reader, cancel context.CancelFunc) *streamWire {
+	lines := bufio.NewScanner(body)
+	lines.Buffer(make([]byte, 4<<10), maxBusFrame)
+	return &streamWire{send: send, lines: lines, cancel: cancel}
+}
+
+func (w *streamWire) read(context.Context) ([]byte, error) {
+	if w.lines.Scan() {
+		return bytes.Clone(w.lines.Bytes()), nil
+	}
+	if err := w.lines.Err(); err != nil {
+		return nil, err
+	}
+	return nil, io.EOF
+}
+
+// write gives up when ctx ends (a node not reading its stream): the stream is closed then.
+func (w *streamWire) write(ctx context.Context, data []byte) error {
+	done := make(chan error, 1)
+	go func() {
+		_, err := w.send.Write(append(data[:len(data):len(data)], '\n'))
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		w.send.CloseWithError(ctx.Err())
+		return ctx.Err()
+	}
+}
+
+func (w *streamWire) ping(context.Context) error { return nil }
+
+func (w *streamWire) close(websocket.StatusCode, string) {
+	w.send.Close()
+	w.cancel()
 }

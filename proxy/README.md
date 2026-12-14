@@ -129,6 +129,9 @@ file go to its ready nodes, round robin; WebSockets through a tunnel stream; a r
 to 10 s for a ready node (a restart) before 503; a node that says `draining` gets no new requests
 and is closed by the proxy once its answers are read, so a rollout loses none. Protocol, plan and
 measurements: [NODES.md](NODES.md). Logs: `node: ready|draining|gone` with the node and instance.
+A node that says `bus` on its control stream gets a bus stream on the same connection: it is a
+client of the message bus like a WebSocket one (same token, namespace and rules; logged
+`via="node <instance>"`).
 
 ## Reloads
 

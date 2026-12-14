@@ -15,6 +15,10 @@ import secrets
 BUS_HOST = 'proxy'
 BUS_PORT = 7070
 BUS_URL = f'ws://{BUS_HOST}:{BUS_PORT}/bus'
+# A Go backend with go.transport "node" connects here with the same token (go_utils nodex).
+NODE_URL = f'http://{BUS_HOST}:{BUS_PORT}/node'
+# nodex creates it once the node first served (NODE_READY_FILE): the container's healthcheck.
+NODE_READY_FILE = '/tmp/node-ready'
 TOKEN_VAR = 'BUS_TOKEN'
 
 
@@ -55,10 +59,11 @@ def bus_section(project_name: str, token: str) -> dict:
 
 
 def project_bus_section(env_file: str) -> dict | None:
-    """The project's ``bus`` section (the token generated when missing), None without deploy.json bus."""
+    """The project's ``bus`` section (the token generated when missing), None when the project has
+    no client at the balancer (neither deploy.json bus nor a Go node)."""
     from scripts.constants import project_env
     from scripts.deploy_config import get_deploy_config
-    if not get_deploy_config().bus_enabled:
+    if not get_deploy_config().bus_client:
         return None
     return bus_section(project_env.project_name, ensure_token(env_file))
 
@@ -66,3 +71,19 @@ def project_bus_section(env_file: str) -> dict | None:
 def bus_environment() -> dict[str, str]:
     """Environment of the backends of a project using the bus (the token comes from its env file)."""
     return {'BUS_URL': BUS_URL}
+
+
+def node_environment() -> dict[str, str]:
+    """Environment of a Go backend that is a node of the balancer (the token is BUS_TOKEN)."""
+    return {'NODE_URL': NODE_URL, 'NODE_READY_FILE': NODE_READY_FILE}
+
+
+def node_healthcheck() -> dict:
+    """Healthy once the node first served: a rolling update starts the new task, waits for it to
+    register at the balancer, then stops the old one (which drains)."""
+    return {
+        'test': ['CMD', 'test', '-f', NODE_READY_FILE],
+        'interval': '2s',
+        'timeout': '2s',
+        'retries': 30,
+    }

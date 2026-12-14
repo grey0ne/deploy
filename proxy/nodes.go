@@ -26,6 +26,8 @@ const (
 	NodePath        = "/node"
 	nodeProtocol    = "grey-node/1"
 	nodeControlPath = "/_node/control"
+	// nodeBusPath: the bus stream the proxy opens when the node says "bus" (bus.go, streamWire).
+	nodeBusPath = "/_node/bus"
 	// nodeTunnelHeader marks a CONNECT stream carrying the raw bytes of an upgraded HTTP/1.1
 	// connection (WebSocket), served by the node with an in-process HTTP/1.1 server.
 	nodeTunnelHeader = "X-Node-Tunnel"
@@ -63,6 +65,8 @@ type nodeConn struct {
 	// open). A draining node is closed by the proxy when it reaches 0: the proxy, not the node,
 	// knows when the last byte of every answer has arrived.
 	inFlight atomic.Int64
+	// busOpen: a bus stream is open (a repeated "bus" opens no second one).
+	busOpen atomic.Bool
 }
 
 func (c *nodeConn) begin() { c.inFlight.Add(1) }
@@ -81,6 +85,8 @@ func (c *nodeConn) close() {
 }
 
 type NodeRegistry struct {
+	// bus: the message bus whose clients the nodes' bus streams are (nil in tests without one).
+	bus   *Bus
 	mu    sync.Mutex
 	nodes map[string][]*nodeConn // by client name
 	// changed is closed (and replaced) whenever a node becomes ready: waiting requests look again.
@@ -207,11 +213,41 @@ func (n *NodeRegistry) control(c *nodeConn) {
 			if c.inFlight.Load() == 0 { // else the last end() closes it
 				c.close()
 			}
+		case "bus":
+			if c.State() != nodeClosed && n.bus != nil && c.busOpen.CompareAndSwap(false, true) {
+				go n.openBus(c)
+			}
 		case "":
 		default:
 			slog.Warn("node: unknown control line", "node", c.client.Name, "line", line)
 		}
 	}
+}
+
+// openBus opens the node's bus stream and serves it as a client of the bus until it ends (the
+// node then says "bus" again while the connection stays). It is not an in-flight request: a
+// draining node is closed without waiting for it.
+func (n *NodeRegistry) openBus(c *nodeConn) {
+	defer c.busOpen.Store(false)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	body, send := io.Pipe()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+c.client.Name+".node"+nodeBusPath, body)
+	resp, err := c.cc.RoundTrip(req)
+	if err != nil {
+		send.Close()
+		if c.State() != nodeClosed {
+			slog.Warn("node: bus stream", "node", c.client.Name, "instance", c.instance, "error", err)
+		}
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		send.Close()
+		slog.Warn("node: bus stream refused", "node", c.client.Name, "instance", c.instance, "status", resp.StatusCode)
+		return
+	}
+	n.bus.serve(c.client, newStreamWire(send, resp.Body, cancel), c.remote, "node "+c.instance)
 }
 
 func (n *NodeRegistry) add(c *nodeConn) {

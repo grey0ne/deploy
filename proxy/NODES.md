@@ -25,8 +25,8 @@ Raw TCP ports of a service (greymail SMTP/IMAP) are not affected.
 | 0 | Prototype and measurements: HTTP/2 over the node's connection, SSE, 50 MB uploads, cancellation, WebSocket, load, rollout, balancer restart | done (2026-12-14) |
 | 1 | Balancer: node registry, route type `node:` next to `upstream:`, authentication by the project's token, drain protocol, request holding, WebSocket tunnel, logs | done: proxy 0.4.0 (`nodes.go`, `nodes_test.go`) |
 | 2 | go_utils `nodex`: connect and register, serve an `http.Handler`, drain on SIGTERM; `httpx.Serve` serves through it when `NODE_URL` is set | done: go_utils `nodex` (standard library only) |
-| 2b | The bus on the node's connection (busx API unchanged): needs node-initiated streams, which the proxy-as-client direction does not give | deferred: busx keeps its own WebSocket |
-| 3 | deploy: `go.transport: "node"`, one token per project, rollout waits for registration, no ports; pilots money → odaq (WebSocket) → cloud (large files) → greymail (bus, own TCP ports) | planned |
+| 2b | The bus on the node's connection (busx API unchanged): the node says `bus` on the control stream, the proxy opens a full-duplex bus stream | done: proxy 0.5.0, go_utils `nodex.HandleBus`, busx over it with NODE_URL |
+| 3 | deploy: `go.transport: "node"`, one token per project, rollout waits for registration, no ports; pilots money → odaq (WebSocket) → cloud (large files) → greymail (bus, own TCP ports) | deploy done (`go.transport`, ready-file healthcheck, start-first); pilots pending |
 | 4 | Metrics and `/health`: metrics over the connection, `http_sd_configs` from the balancer for VictoriaMetrics, `/health` answered from the registry; no METRICS_ADDR listener | planned |
 | 5 | Every Go project; remove `httpx.Serve`, `metricsx.Serve` and the Go `upstream:` routes | planned |
 | 6 | Python projects: stay on HTTP upstreams, or an ASGI adapter | to decide |
@@ -81,6 +81,23 @@ Findings that shape the design:
 5. Measured end to end with the real proxy 0.4.0: 400 of 400 requests while one of two nodes
    drained and a third joined; WebSocket echo through the tunnel; the drained node exits as soon as
    the proxy closes its connection.
+6. The bus needs no node-initiated stream: the proxy opens one full-duplex stream (its request
+   body carries the proxy's frames, the response body the node's) when the node asks for it.
+   End to end with proxy 0.5.0: two busx nodes exchanged messages; after a `kill -9` of the proxy
+   both reconnected, resubscribed (OnConnect ran) and 200 of 200 messages arrived.
+
+## Stage 3 (deploy)
+
+- `go.transport: "node"`: `NODE_URL` = `http://proxy:7070/node`, the token is the project's
+  `BUS_TOKEN` (its bus client, written into its proxy file also without `bus.enabled`), routes
+  `node: <project>`; no port is routed (the container still listens on METRICS_ADDR until stage 4).
+- Rollout: nodex creates `NODE_READY_FILE` when it first says `ready` (never removed: a proxy
+  restart must not make the container unhealthy); the healthcheck `test -f` makes Swarm's
+  `start-first` update wait for the new node before it stops the old one, which drains (stop grace
+  30 s > nodex's 25 s drain). `stop-first` when the service publishes host ports (greymail).
+- The switch: while the server's proxy file has no `node:` route of the project, `deployprod`
+  uploads the new file before the stack update, so the new containers are accepted; requests wait
+  for the first node (the hold) rather than going to the old port.
 
 ## Protocol (version 1)
 
@@ -93,7 +110,8 @@ Findings that shape the design:
    Success: `101 Switching Protocols`, then the connection carries HTTP/2 (prior knowledge) with
    the **balancer as the client** and the node as the server.
 2. Control. The balancer's first stream is `GET /_node/control`. The node answers 200 and writes
-   lines: `ready` (it serves requests from now), later `draining` (it stops: no new requests).
+   lines: `ready` (it serves requests from now), `bus` (it wants a bus stream, 7.), later
+   `draining` (it stops: no new requests).
    The balancer routes to a node only after `ready`; the end of this stream means the node is gone.
    After `draining` the **balancer** closes the connection once every answer it sent the node
    has been read to its end (it counts them; the node cannot know when its last frames left).
@@ -111,3 +129,9 @@ Findings that shape the design:
 6. Balancer side: requests for a node name without a ready node wait up to a hold time (a node
    restarting, the balancer just started) before 503; a config change that removes a client or
    changes its token closes its nodes' connections.
+7. Bus. After `bus` the balancer opens `POST /_node/bus` (one at a time per connection; a repeated
+   `bus` while it is open is ignored): its request body carries the balancer's bus frames, the
+   response body the node's, one JSON frame per line, the same frames as the WebSocket bus. The
+   node is then a client of the bus under its token, with the same rules. The stream is not an
+   in-flight request (a draining node is closed without waiting for it). When it ends while the
+   connection stays, the node says `bus` again (after 1 s).
