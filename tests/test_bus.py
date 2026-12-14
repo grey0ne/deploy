@@ -16,7 +16,9 @@ os.environ.setdefault('PROJECT_DOMAIN', 'demo.example.com')
 
 from scripts import bus  # noqa: E402
 from scripts.compose import services  # noqa: E402
-from scripts.deploy_config import DeployConfig, DeployConfigError, GoConfig, _parse_bus  # noqa: E402
+from scripts.deploy_config import (  # noqa: E402
+    BusBrowserConfig, DeployConfig, DeployConfigError, GoConfig, _parse_bus,
+)
 from scripts.proxy import configuration  # noqa: E402
 
 GO_BUS = DeployConfig(go=GoConfig(enabled=True), default_backend='go', bus_enabled=True)
@@ -24,9 +26,21 @@ GO_BUS = DeployConfig(go=GoConfig(enabled=True), default_backend='go', bus_enabl
 
 class ConfigTest(unittest.TestCase):
     def test_parse(self) -> None:
-        self.assertFalse(_parse_bus({}))
-        self.assertTrue(_parse_bus({'bus': {'enabled': True}}))
-        for data in ({'bus': True}, {'bus': {'enabled': 'yes'}}, {'bus': {'enabled': True, 'channels': []}}):
+        self.assertEqual(_parse_bus({}), (False, None))
+        self.assertEqual(_parse_bus({'bus': {'enabled': True}}), (True, None))
+        self.assertEqual(
+            _parse_bus({'bus': {'enabled': True, 'browser': {'public': ['main_page', 'game.*'], 'auth': '/api/bus/auth'}}}),
+            (True, BusBrowserConfig(path='/_bus', public=('main_page', 'game.*'), auth='/api/bus/auth')),
+        )
+        for data in (
+            {'bus': True}, {'bus': {'enabled': 'yes'}}, {'bus': {'enabled': True, 'channels': []}},
+            {'bus': {'browser': {'public': ['x']}}},  # browser without the bus
+            {'bus': {'enabled': True, 'browser': {}}},  # nothing to subscribe to
+            {'bus': {'enabled': True, 'browser': {'public': ['Game']}}},
+            {'bus': {'enabled': True, 'browser': {'public': ['drawr.*'], 'path': '/'}}},
+            {'bus': {'enabled': True, 'browser': {'auth': 'api/auth'}}},
+            {'bus': {'enabled': True, 'browser': {'public': ['x'], 'origin': '*'}}},
+        ):
             with self.subTest(data=data), self.assertRaises(DeployConfigError):
                 _parse_bus(data)
 

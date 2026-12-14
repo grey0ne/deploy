@@ -49,6 +49,22 @@ def _backend_paths(config: DeployConfig, backend: BackendName) -> tuple[str, ...
     return config.backend_paths(backend)
 
 
+def browser_bus_route(config: DeployConfig) -> list[dict]:
+    """The browsers' endpoint of the bus (deploy.json bus.browser) on every site of the project:
+    served by the balancer itself, same origin as the pages."""
+    browser = config.bus_browser
+    if browser is None:
+        return []
+    name = project_env.project_name
+    public = [f'{name}.*' if pattern == '*' else f'{name}.{pattern}' for pattern in browser.public]
+    bus: dict = {'client': name}
+    if public:
+        bus['public'] = public
+    if browser.auth:
+        bus['auth'] = browser.auth
+    return [{'paths': [browser.path], 'bus': bus}]
+
+
 def app_routes(config: DeployConfig, *, dev: bool = False) -> list[dict]:
     """Routes of the main domain."""
     if config.nextjs.enabled:
@@ -64,12 +80,12 @@ def app_routes(config: DeployConfig, *, dev: bool = False) -> list[dict]:
         if backend != catch_all
     ]
     routes.append(_route(catch_all, ['/'], config))
-    return routes
+    return routes + browser_bus_route(config)
 
 
 def extra_domain_routes(config: DeployConfig) -> list[dict]:
     assert config.default_backend is not None
-    return [_route(config.default_backend, ['/'], config)]
+    return [_route(config.default_backend, ['/'], config)] + browser_bus_route(config)
 
 
 def _dev_tls(cert_name: str) -> dict:

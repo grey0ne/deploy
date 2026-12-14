@@ -27,6 +27,7 @@ type FileConfig struct {
 	TunnelClient *TunnelClientConfig `yaml:"tunnel_client"`
 	Bus          *BusConfig          `yaml:"bus"`
 	Ports        []PortConfig        `yaml:"ports"`
+	Mesh         *MeshConfig         `yaml:"mesh"`
 }
 
 // ParsedFile is a validated FileConfig.
@@ -36,6 +37,7 @@ type ParsedFile struct {
 	TunnelClient *TunnelClient
 	BusClients   []*BusClient
 	Ports        []Port
+	Mesh         *Mesh
 }
 
 type SiteConfig struct {
@@ -63,6 +65,9 @@ type RouteConfig struct {
 	// Node: the name of a bus client of this file whose nodes serve the route over their own
 	// connections (NODES.md), instead of an upstream URL.
 	Node string `yaml:"node"`
+	// Bus: the route is the browsers' endpoint of the message bus (browser.go), served by the
+	// proxy itself, instead of an upstream.
+	Bus *BrowserRouteConfig `yaml:"bus"`
 	// Time to wait for the upstream response headers; default 60s. Responses without a length
 	// (server-sent events, streaming) reach the client as they are produced.
 	Timeout string `yaml:"timeout"`
@@ -89,8 +94,9 @@ type Site struct {
 
 type Route struct {
 	Path     string
-	Upstream *url.URL // nil for a node route
+	Upstream *url.URL // nil for a node or a browser route
 	Node     string
+	Browser  *BrowserRoute
 	Timeout  time.Duration
 }
 
@@ -129,6 +135,16 @@ func ParseFile(data []byte) (*ParsedFile, error) {
 		}
 		parsed.TunnelServer = server
 	}
+	if config.Mesh != nil {
+		mesh, err := validateMesh(*config.Mesh)
+		if err != nil {
+			return nil, fmt.Errorf("mesh: %w", err)
+		}
+		if domains[mesh.Domain] {
+			return nil, fmt.Errorf("mesh: domain %s is also a site", mesh.Domain)
+		}
+		parsed.Mesh = mesh
+	}
 	if config.TunnelClient != nil {
 		client, err := validateTunnelClient(*config.TunnelClient)
 		if err != nil {
@@ -157,11 +173,18 @@ func ParseFile(data []byte) (*ParsedFile, error) {
 		parsed.Ports = append(parsed.Ports, port)
 	}
 	// A node route is served by the nodes of a client of the same file: a project's file can
-	// send its sites only to its own nodes.
+	// send its sites only to its own nodes. Likewise browsers subscribe only to the channels of a
+	// client of the file.
 	for i, site := range parsed.Sites {
-		for _, route := range site.Routes {
+		for j, route := range site.Routes {
 			if route.Node != "" && !slices.ContainsFunc(parsed.BusClients, func(c *BusClient) bool { return c.Name == route.Node }) {
 				return nil, fmt.Errorf("sites[%d]: route %s: node %s is not a bus client of this file", i, route.Path, route.Node)
+			}
+			if route.Browser != nil {
+				if err := route.Browser.resolve(parsed.BusClients, site.Routes); err != nil {
+					return nil, fmt.Errorf("sites[%d]: route %s: bus: %w", i, route.Path, err)
+				}
+				site.Routes[j] = route
 			}
 		}
 	}
@@ -176,6 +199,9 @@ func (f *ParsedFile) Domains() []string {
 	}
 	if f.TunnelServer != nil {
 		domains = append(domains, f.TunnelServer.Domain)
+	}
+	if f.Mesh != nil {
+		domains = append(domains, f.Mesh.Domain)
 	}
 	return domains
 }
@@ -237,10 +263,21 @@ func validateRoute(config RouteConfig) ([]Route, error) {
 		return nil, errors.New("paths: at least one path is required")
 	}
 	var upstream *url.URL
+	var browser *BrowserRoute
 	var err error
+	kinds := 0
+	for _, set := range []bool{config.Upstream != "", config.Node != "", config.Bus != nil} {
+		if set {
+			kinds++
+		}
+	}
 	switch {
-	case config.Node != "" && config.Upstream != "":
-		return nil, errors.New("upstream and node: one of them, not both")
+	case kinds > 1:
+		return nil, errors.New("upstream, node and bus: one of them only")
+	case config.Bus != nil:
+		if browser, err = validateBrowserRoute(*config.Bus); err != nil {
+			return nil, fmt.Errorf("bus: %w", err)
+		}
 	case config.Node != "":
 		if !busNameRE.MatchString(config.Node) {
 			return nil, fmt.Errorf("node %q: the name of a bus client of this file", config.Node)
@@ -271,6 +308,7 @@ func validateRoute(config RouteConfig) ([]Route, error) {
 			Path:     routePath,
 			Upstream: upstream,
 			Node:     config.Node,
+			Browser:  browser,
 			Timeout:  timeout,
 		})
 	}

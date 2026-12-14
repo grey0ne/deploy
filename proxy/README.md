@@ -83,7 +83,7 @@ tunnel_client:
 
 ## Message bus
 
-Services of the projects keep one WebSocket connection each to the proxy (`ws://proxy:7070/bus`,
+Services of the projects keep one WebSocket connection each to the proxy (browsers subscribe too: *Browsers* below) (`ws://proxy:7070/bus`,
 the `-bus` listener: never published, only the containers of the proxy's networks reach it),
 publish messages to channels and subscribe to channels. It replaces using the database as a
 message channel (Postgres LISTEN/NOTIFY). The Go client is `busx` of go_utils.
@@ -120,6 +120,70 @@ bus:
   rejection with the reason (no header, not Bearer, too short, unknown token with its hash prefix
   and the known clients as `name:prefix`); every change of the set of clients on a reload. Never
   the token itself.
+
+## Browsers
+
+Browsers subscribe to a project's channels on a route of its site served by the proxy itself
+(deploy writes it for deploy.json `bus.browser`; same origin as the pages, so the project's
+cookies go along):
+
+```yaml
+      - paths: [/_bus]
+        bus:
+          client: drawr                       # a bus client of this file: its namespace
+          public: [drawr.main_page, drawr.game.*]   # anybody may subscribe
+          auth: /api/bus/auth                 # optional: checks the other channels
+```
+
+- The upgrade is refused (403) unless `Origin` is the requested host (`https://a.com` for
+  `a.com`; another subdomain is another origin): another site cannot use the visitor's cookies.
+- Frames: `{"type":"subscribe"|"unsubscribe","channel":…,"id":1}` (id optional); the proxy sends
+  `{"type":"ack","id":1}`, `{"type":"error","id":1,"channel":…,"code":…,"error":…}` and
+  `{"type":"message","channel":…,"data":…}`. Codes: `forbidden` (do not retry), `unavailable`
+  (the check failed: later), `invalid`, `limit` (100 subscriptions per connection). Every frame
+  with an id is answered. Browsers never publish.
+- A channel matching `public` is allowed at once. Otherwise, with `auth`, the proxy sends
+  `GET <auth>?channel=<name>` through the same site's routes (to the project's backend) with the
+  browser's `Cookie`, `Authorization`, `User-Agent`, `Accept-Language`, its address in
+  `X-Forwarded-For` and `X-Bus-Auth: 1`: 2xx allows, 401/403/404 refuse, anything else (or no
+  answer in 5 s) is `unavailable`. Every subscribe is checked (no cache); the check must have no
+  side effects. Without `auth` only the public channels.
+- Frames over 4 KB end the connection (1009), a frame that is not JSON too (4002); 4000: the
+  browser does not keep up (256 queued messages); 4001: a reload changed or removed the route.
+- Messages are those of the bus: a service publishes (WebSocket, or `POST /publish` below), every
+  subscribed browser and service gets it, at most once, nothing stored: after a reconnect a page
+  re-subscribes and re-fetches its state. Clients: go_utils `busx` (`bus.js`), next_utils.
+
+### Publishing over HTTP
+
+`POST http://proxy:7070/publish` (the bus listener; `BUS_URL` with the path `/publish`),
+`Authorization: Bearer <BUS_TOKEN>`, body `{"channel":…,"data":<JSON>}` → 204; 400 a bad body or
+channel, 401 an unknown token, 403 a channel not granted, 413 data over 64 KB. For backends
+without a bus connection (Django: django_utils `bus.publish`).
+
+## Mesh
+
+Several proxies (one per server) share the bus: each pair keeps one WebSocket, opened by the
+proxy whose name sorts first to `https://<the other's domain>/mesh` (the shared token,
+`X-Mesh-Name`; the other refuses a connection it should open itself, 409). A message published at
+a proxy goes to its subscribers and to every peer; a peer's message goes to the local subscribers
+only and is never sent on, so in a full mesh every proxy gets each message exactly once — no
+loops, no duplicates; a new connection of a peer replaces its old one. While a link is down its
+messages are lost (at most once, like the rest of the bus); it is dialed again with a growing
+pause (up to a minute). One file per server, written by hand:
+
+```yaml
+mesh:
+  name: ams1                       # this proxy
+  domain: ams1.mesh.example.com    # where the peers reach it (DNS to this server)
+  tls: {acme: true}
+  token: <shared by the proxies of the mesh: openssl rand -hex 32>
+  peers:
+    - {name: ams2, server: ams2.mesh.example.com}   # host[:port], 443 by default
+```
+
+Logs: `bus: peer connected|disconnected`, `mesh: peer not connected` (with the retry pause),
+`mesh: rejected peer` (wrong token, not a peer, the wrong side dialing).
 
 ## Nodes
 

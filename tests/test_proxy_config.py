@@ -13,8 +13,9 @@ os.environ.setdefault('PROJECT_NAME', 'demo')
 os.environ.setdefault('PROJECT_DOMAIN', 'demo.example.com')
 
 from scripts.compose.services import PROXY_DIR  # noqa: E402
+from scripts.bus import bus_section  # noqa: E402
 from scripts.deploy_config import (  # noqa: E402
-    DeployConfig, DjangoConfig, FastapiConfig, NextjsConfig,
+    BusBrowserConfig, DeployConfig, DjangoConfig, FastapiConfig, NextjsConfig,
 )
 from scripts.proxy import configuration  # noqa: E402
 
@@ -23,6 +24,13 @@ DJANGO_NEXTJS = DeployConfig(
     nextjs=NextjsConfig(enabled=True, backend='django'),
     default_backend='django',
     centrifugo_enabled=True,
+)
+DJANGO_NEXTJS_BUS = DeployConfig(
+    django=DjangoConfig(enabled=True, paths=('admin', 'api')),
+    nextjs=NextjsConfig(enabled=True, backend='django'),
+    default_backend='django',
+    bus_enabled=True,
+    bus_browser=BusBrowserConfig(public=('main_page', 'game.*'), auth='/api/bus/auth'),
 )
 BOTH_BACKENDS = DeployConfig(
     django=DjangoConfig(enabled=True, paths=('admin',)),
@@ -81,6 +89,16 @@ class ProxyConfigTest(unittest.TestCase):
             '/': ('http://dev-minio:9001', None),
         })
 
+    def test_browser_bus_route(self) -> None:
+        sites = configuration.prod_sites(DJANGO_NEXTJS_BUS)
+        bus = {'client': 'demo', 'public': ['demo.main_page', 'demo.game.*'], 'auth': '/api/bus/auth'}
+        for site in sites:  # the main domain and the extra one
+            self.assertEqual([route for route in site['routes'] if 'bus' in route], [{'paths': ['/_bus'], 'bus': bus}])
+        everything = DeployConfig(django=DjangoConfig(enabled=True), default_backend='django', bus_enabled=True,
+                                  bus_browser=BusBrowserConfig(path='/ws/bus', public=('*',)))
+        self.assertEqual(configuration.prod_sites(everything)[0]['routes'][-1],
+                         {'paths': ['/ws/bus'], 'bus': {'client': 'demo', 'public': ['demo.*']}})
+
     def test_no_media_site_without_django(self) -> None:
         config = DeployConfig(fastapi=FastapiConfig(enabled=True, app='main:app'), default_backend='fastapi')
         domains = configuration.site_domains(configuration.dev_sites(config))
@@ -91,17 +109,21 @@ class ProxyConfigTest(unittest.TestCase):
         """The YAML of dump_yaml is read by the proxy (go run, no image needed)."""
         with tempfile.TemporaryDirectory() as tmp:
             for name, sites in (('prod.yaml', configuration.prod_sites(DJANGO_NEXTJS)),
-                                ('both.yaml', configuration.prod_sites(BOTH_BACKENDS))):
-                if name == 'both.yaml':
+                                ('both.yaml', configuration.prod_sites(BOTH_BACKENDS)),
+                                ('bus.yaml', configuration.prod_sites(DJANGO_NEXTJS_BUS))):
+                bus = None
+                if name != 'prod.yaml':
                     for site in sites:
-                        site['domains'] = [f'both-{domain}' for domain in site['domains']]
+                        site['domains'] = [f'{name[:-5]}-{domain}' for domain in site['domains']]
+                if name == 'bus.yaml':
+                    bus = bus_section('demo', 'x' * 43)
                 with open(os.path.join(tmp, name), 'w', encoding='utf-8') as f:
-                    f.write(configuration.render_sites(sites))
+                    f.write(configuration.render_sites(sites, bus=bus))
             result = subprocess.run(
                 ['go', 'run', '.', '-check', '-config', tmp], cwd=PROXY_DIR, capture_output=True, text=True,
             )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('2 files, 5 sites', result.stdout)
+        self.assertIn('3 files, 7 sites', result.stdout)
 
 
 if __name__ == '__main__':

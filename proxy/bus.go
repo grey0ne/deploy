@@ -45,6 +45,9 @@ import (
 //	        {"type":"error","id":2,"error":"…"}                       (id 0: a frame without id)
 const (
 	BusPath = "/bus"
+	// PublishPath: a publish over plain HTTP, for backends without a bus connection (Django):
+	// POST {"channel":…,"data":…} with the client's token → 204.
+	PublishPath = "/publish"
 	// Largest data of a message, and of a frame from a client.
 	maxBusData  = 64 << 10
 	maxBusFrame = maxBusData + 1<<10
@@ -62,14 +65,23 @@ type Bus struct {
 	// Nodes: the services connected on /node with the tokens of the bus clients (nodes.go).
 	Nodes *NodeRegistry
 
+	// Mesh: the other proxies (mesh.go).
+	Mesh *MeshRunner
+
 	mu      sync.Mutex
 	clients map[[32]byte]*BusClient // by token hash
 	conns   map[*busConn]struct{}
 	subs    map[string]map[*busConn]struct{}
+	peers   map[string]*busConn // the one connection per peer proxy, by its name
 }
 
 type busConn struct {
-	client *BusClient
+	client *BusClient // nil for a peer
+	// browser: a browser's connection (browser.go): it only subscribes, each channel authorized.
+	browser *browserConn
+	// peer: another proxy of the mesh (mesh.go): it gets every local publish, its publishes go
+	// to the local subscribers only.
+	peer   *meshPeer
 	wire   busWire
 	send   chan []byte
 	subs   map[string]bool // guarded by Bus.mu
@@ -82,7 +94,19 @@ type busFrame struct {
 	ID      int64           `json:"id,omitempty"`
 	Channel string          `json:"channel,omitempty"`
 	Data    json.RawMessage `json:"data,omitempty"`
+	Code    string          `json:"code,omitempty"`
 	Error   string          `json:"error,omitempty"`
+}
+
+// name of the connection for the logs.
+func (c *busConn) name() string {
+	switch {
+	case c.peer != nil:
+		return "peer " + c.peer.name
+	case c.browser != nil:
+		return "browser of " + c.client.Name
+	}
+	return c.client.Name
 }
 
 func NewBus() *Bus {
@@ -91,8 +115,10 @@ func NewBus() *Bus {
 		clients: map[[32]byte]*BusClient{},
 		conns:   map[*busConn]struct{}{},
 		subs:    map[string]map[*busConn]struct{}{},
+		peers:   map[string]*busConn{},
 	}
 	b.Nodes.bus = b
+	b.Mesh = newMeshRunner(b)
 	return b
 }
 
@@ -110,16 +136,47 @@ func (b *Bus) Update(clients []*BusClient) {
 	b.clients = byHash
 	var stale []*busConn
 	for conn := range b.conns {
+		if conn.client == nil {
+			continue
+		}
 		if current, ok := byHash[conn.client.TokenHash]; !ok || !current.Same(conn.client) {
 			stale = append(stale, conn)
 		}
 	}
 	b.mu.Unlock()
 	for _, conn := range stale {
-		slog.Info("bus: access changed, closing", "client", conn.client.Name)
+		slog.Info("bus: access changed, closing", "client", conn.name())
 		conn.close(statusAccessChanged, "access changed")
 	}
 	b.Nodes.Update(byHash)
+}
+
+// UpdateBrowserRoutes closes the browser connections of routes that are gone or changed
+// (signatures: the current routes').
+func (b *Bus) UpdateBrowserRoutes(signatures map[string]bool) {
+	var stale []*busConn
+	b.mu.Lock()
+	for conn := range b.conns {
+		if conn.browser != nil && !signatures[conn.browser.endpoint.signature] {
+			stale = append(stale, conn)
+		}
+	}
+	b.mu.Unlock()
+	for _, conn := range stale {
+		conn.close(statusAccessChanged, "route changed")
+	}
+}
+
+// client: the current client of a name, nil when there is none.
+func (b *Bus) client(name string) *BusClient {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, client := range b.clients {
+		if client.Name == name {
+			return client
+		}
+	}
+	return nil
 }
 
 // Close disconnects every client (the proxy stops).
@@ -130,6 +187,7 @@ func (b *Bus) Close() {
 		conns = append(conns, conn)
 	}
 	b.mu.Unlock()
+	b.Mesh.Close()
 	for _, conn := range conns {
 		conn.close(websocket.StatusGoingAway, "proxy stopping")
 	}
@@ -174,7 +232,7 @@ func (b *Bus) authenticate(r *http.Request) (*BusClient, []any) {
 }
 
 func (b *Bus) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != BusPath && r.URL.Path != NodePath {
+	if r.URL.Path != BusPath && r.URL.Path != NodePath && r.URL.Path != PublishPath {
 		http.NotFound(w, r)
 		return
 	}
@@ -188,6 +246,10 @@ func (b *Bus) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		b.Nodes.Accept(w, r, client)
 		return
 	}
+	if r.URL.Path == PublishPath {
+		b.servePublish(w, r, client)
+		return
+	}
 	// Services, not browsers: no Origin is sent, and one that is sent is not trusted for anything.
 	ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
 	if err != nil {
@@ -198,25 +260,86 @@ func (b *Bus) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	b.serve(client, wsWire{ws}, r.RemoteAddr, "websocket")
 }
 
+// servePublish: a publish over HTTP (PublishPath).
+func (b *Bus) servePublish(w http.ResponseWriter, r *http.Request, client *BusClient) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		http.Error(w, "POST expected", http.StatusMethodNotAllowed)
+		return
+	}
+	var frame busFrame
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBusFrame))
+	var tooLarge *http.MaxBytesError
+	switch {
+	case errors.As(err, &tooLarge):
+		http.Error(w, "data too large", http.StatusRequestEntityTooLarge)
+		return
+	case err != nil:
+		http.Error(w, "unreadable body", http.StatusBadRequest)
+		return
+	case json.Unmarshal(body, &frame) != nil:
+		http.Error(w, `a JSON body {"channel":…,"data":…} expected`, http.StatusBadRequest)
+		return
+	}
+	status, errText := http.StatusNoContent, ""
+	switch {
+	case !validChannel(frame.Channel):
+		status, errText = http.StatusBadRequest, "invalid channel name"
+	case !client.Publish.Allows(frame.Channel):
+		status, errText = http.StatusForbidden, "not allowed to publish to "+frame.Channel
+	case len(frame.Data) == 0:
+		status, errText = http.StatusBadRequest, "data missing"
+	case len(frame.Data) > maxBusData:
+		status, errText = http.StatusRequestEntityTooLarge, "data too large"
+	}
+	if errText != "" {
+		slog.Warn("bus: refused", "client", client.Name, "type", "publish", "via", "http", "channel", frame.Channel, "error", errText)
+		http.Error(w, errText, status)
+		return
+	}
+	b.publish(nil, frame.Channel, frame.Data)
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // serve runs a client's connection until it ends.
 func (b *Bus) serve(client *BusClient, wire busWire, remote, via string) {
+	b.serveConn(client, wire, remote, via, nil, nil)
+}
+
+// serveConn runs a connection until it ends: a service's (browser and peer nil), a browser's or
+// a peer's.
+func (b *Bus) serveConn(client *BusClient, wire busWire, remote, via string, browser *browserConn, peer *meshPeer) {
 	ctx, cancel := context.WithCancel(context.Background())
-	conn := &busConn{client: client, wire: wire, send: make(chan []byte, busSendBuffer), subs: map[string]bool{}, cancel: cancel}
+	conn := &busConn{client: client, browser: browser, peer: peer, wire: wire, send: make(chan []byte, busSendBuffer), subs: map[string]bool{}, cancel: cancel}
 	b.mu.Lock()
 	b.conns[conn] = struct{}{}
+	if peer != nil {
+		b.addPeer(conn)
+	}
 	b.mu.Unlock()
-	slog.Info("bus: connected", "client", client.Name, "token_sha256", hashPrefix(client.TokenHash), "remote", remote, "via", via)
+	switch {
+	case peer != nil:
+		slog.Info("bus: peer connected", "peer", peer.name, "remote", remote, "via", via)
+	case browser != nil:
+		slog.Debug("bus: browser connected", "client", client.Name, "remote", remote)
+	default:
+		slog.Info("bus: connected", "client", client.Name, "token_sha256", hashPrefix(client.TokenHash), "remote", remote, "via", via)
+	}
 
 	go conn.writeLoop(ctx)
 	go conn.pingLoop(ctx)
 	err := b.readLoop(ctx, conn)
 	b.remove(conn)
 	conn.close(websocket.StatusNormalClosure, "")
+	level := slog.LevelInfo
+	if browser != nil {
+		level = slog.LevelDebug
+	}
 	status := websocket.CloseStatus(err)
 	if status == -1 && ctx.Err() == nil && !errors.Is(err, context.Canceled) {
-		slog.Info("bus: disconnected", "client", client.Name, "via", via, "error", err)
+		slog.Log(ctx, level, "bus: disconnected", "conn", conn.name(), "via", via, "error", err)
 	} else {
-		slog.Info("bus: disconnected", "client", client.Name, "via", via, "status", status)
+		slog.Log(ctx, level, "bus: disconnected", "conn", conn.name(), "via", via, "status", status)
 	}
 }
 
@@ -228,16 +351,73 @@ func (b *Bus) readLoop(ctx context.Context, conn *busConn) error {
 		}
 		var frame busFrame
 		if err != nil || json.Unmarshal(data, &frame) != nil {
+			if conn.browser != nil {
+				conn.close(statusProtocolViolation, "a JSON text frame expected")
+				return errors.New("protocol violation")
+			}
 			conn.reply(busFrame{Type: "error", Error: "a JSON text frame expected"})
 			continue
 		}
-		if errText := b.handle(conn, frame); errText != "" {
-			slog.Warn("bus: refused", "client", conn.client.Name, "type", frame.Type, "channel", frame.Channel, "error", errText)
-			conn.reply(busFrame{Type: "error", ID: frame.ID, Error: errText})
+		var code, errText string
+		switch {
+		case conn.browser != nil:
+			code, errText = b.handleBrowser(conn, frame)
+		case conn.peer != nil:
+			errText = b.handlePeer(conn, frame)
+		default:
+			errText = b.handle(conn, frame)
+		}
+		if errText != "" {
+			if conn.browser == nil {
+				slog.Warn("bus: refused", "conn", conn.name(), "type", frame.Type, "channel", frame.Channel, "error", errText)
+			}
+			conn.reply(busFrame{Type: "error", ID: frame.ID, Channel: frame.Channel, Code: code, Error: errText})
 		} else if frame.ID != 0 {
 			conn.reply(busFrame{Type: "ack", ID: frame.ID})
 		}
 	}
+}
+
+// handleBrowser applies a frame of a browser: subscribe (authorized) or unsubscribe.
+func (b *Bus) handleBrowser(conn *busConn, frame busFrame) (code, errText string) {
+	if !validChannel(frame.Channel) {
+		return codeInvalid, "invalid channel name"
+	}
+	if frame.Channel != conn.client.Name && !strings.HasPrefix(frame.Channel, conn.client.Name+".") {
+		return codeForbidden, "not a channel of this site"
+	}
+	switch frame.Type {
+	case "subscribe":
+		b.mu.Lock()
+		full := !conn.subs[frame.Channel] && len(conn.subs) >= maxBrowserSubscriptions
+		b.mu.Unlock()
+		if full {
+			return codeLimit, "too many subscriptions"
+		}
+		// Outside the lock: the check may ask the site.
+		if code, reason := conn.browser.authorize(frame.Channel); code != "" {
+			return code, reason
+		}
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		b.subscribe(conn, frame.Channel)
+	case "unsubscribe":
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		b.unsubscribe(conn, frame.Channel)
+	default:
+		return codeInvalid, "unknown type " + frame.Type
+	}
+	return "", ""
+}
+
+// subscribe: b.mu held.
+func (b *Bus) subscribe(conn *busConn, channel string) {
+	conn.subs[channel] = true
+	if b.subs[channel] == nil {
+		b.subs[channel] = map[*busConn]struct{}{}
+	}
+	b.subs[channel][conn] = struct{}{}
 }
 
 // handle applies one frame of a client; the error text goes back to it.
@@ -256,11 +436,7 @@ func (b *Bus) handle(conn *busConn, frame busFrame) string {
 		if !conn.subs[frame.Channel] && len(conn.subs) >= maxBusSubscriptions {
 			return "too many subscriptions"
 		}
-		conn.subs[frame.Channel] = true
-		if b.subs[frame.Channel] == nil {
-			b.subs[frame.Channel] = map[*busConn]struct{}{}
-		}
-		b.subs[frame.Channel][conn] = struct{}{}
+		b.subscribe(conn, frame.Channel)
 	case "unsubscribe":
 		b.mu.Lock()
 		defer b.mu.Unlock()
@@ -282,10 +458,13 @@ func (b *Bus) handle(conn *busConn, frame busFrame) string {
 	return ""
 }
 
-// publish sends the message to every subscriber of the channel but the publisher. A subscriber
-// whose buffer is full is disconnected.
+// publish sends the message to every subscriber of the channel but the publisher (nil: a publish
+// over HTTP), services and browsers. A message published here (not by a peer) also goes to every
+// peer of the mesh, once; a peer's message is not sent on: in a full mesh every proxy gets each
+// message exactly once. A subscriber or a peer whose buffer is full is disconnected.
 func (b *Bus) publish(from *busConn, channel string, data json.RawMessage) {
 	message, _ := json.Marshal(busFrame{Type: "message", Channel: channel, Data: data})
+	var forward []byte
 	var slow []*busConn
 	b.mu.Lock()
 	for conn := range b.subs[channel] {
@@ -298,9 +477,21 @@ func (b *Bus) publish(from *busConn, channel string, data json.RawMessage) {
 			slow = append(slow, conn)
 		}
 	}
+	if from == nil || from.peer == nil {
+		for _, peer := range b.peers {
+			if forward == nil {
+				forward, _ = json.Marshal(busFrame{Type: "publish", Channel: channel, Data: data})
+			}
+			select {
+			case peer.send <- forward:
+			default:
+				slow = append(slow, peer)
+			}
+		}
+	}
 	b.mu.Unlock()
 	for _, conn := range slow {
-		slog.Warn("bus: slow subscriber, closing", "client", conn.client.Name, "channel", channel)
+		slog.Warn("bus: slow subscriber, closing", "conn", conn.name(), "channel", channel)
 		conn.close(statusSlowConsumer, "slow consumer")
 	}
 }
@@ -323,6 +514,9 @@ func (b *Bus) remove(conn *busConn) {
 		b.unsubscribe(conn, channel)
 	}
 	delete(b.conns, conn)
+	if conn.peer != nil && b.peers[conn.peer.name] == conn {
+		delete(b.peers, conn.peer.name)
+	}
 }
 
 // reply queues a frame for the client; a client that does not read its replies is slow too.

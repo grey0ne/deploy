@@ -253,7 +253,7 @@ func newNodeEnv(t *testing.T) *nodeEnv {
 	}
 	bus := NewBus()
 	bus.Update(file.BusClients)
-	table := buildTable(map[string]*ParsedFile{"a.yaml": file}, NewTransports(), bus.Nodes)
+	table := buildTable(map[string]*ParsedFile{"a.yaml": file}, NewTransports(), bus)
 	env := &nodeEnv{bus: bus, busTS: httptest.NewServer(bus), front: httptest.NewServer(table.hosts["mail.example.com"])}
 	t.Cleanup(func() {
 		bus.Close()

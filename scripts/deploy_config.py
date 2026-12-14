@@ -202,6 +202,17 @@ DEFAULT_GREYID_REDIRECT_PATHS: tuple[str, ...] = ('/complete/greyid/',)
 
 
 @dataclass(frozen=True)
+class BusBrowserConfig:
+    """deploy.json ``bus.browser``: browsers subscribe to the project's channels at ``path`` of
+    its sites (a WebSocket served by the balancer). ``public``: channels anybody may subscribe
+    to, relative to the namespace (``main_page``, ``game.*``; ``*``: all); ``auth``: a path of the
+    site the other subscriptions are checked with (GET ?channel=…, 2xx allows)."""
+    path: str = '/_bus'
+    public: tuple[str, ...] = ()
+    auth: str | None = None
+
+
+@dataclass(frozen=True)
 class GreyIDConfig:
     # None: the project uses Grey ID when env.prod has a GREYID_CLIENT_ID line.
     enabled: bool | None = None
@@ -232,6 +243,8 @@ class DeployConfig:
     greyid: GreyIDConfig = field(default_factory=GreyIDConfig)
     # The message bus of the balancer (scripts/bus.py): BUS_URL / BUS_TOKEN for the backends.
     bus_enabled: bool = False
+    # Browsers subscribing to the bus (deploy.json bus.browser), None: none.
+    bus_browser: BusBrowserConfig | None = None
 
     @property
     def go_node(self) -> bool:
@@ -664,18 +677,49 @@ def _parse_database(data: dict) -> int:
     return value
 
 
-def _parse_bus(data: dict) -> bool:
-    """``bus``: ``enabled`` (bool, default false)."""
+_CHANNEL_PATTERN_RE = re.compile(r'^(\*|[a-z0-9_-]+(\.[a-z0-9_-]+)*(\.\*)?)$')
+
+
+def _clean_path(value: object, field_name: str) -> str:
+    if not isinstance(value, str) or not value.startswith('/') or os.path.normpath(value) != value or value == '/':
+        raise DeployConfigError(f'deploy.json field "{field_name}" must be a clean absolute path like /_bus, got: {value!r}')
+    return value
+
+
+def _parse_bus(data: dict) -> tuple[bool, BusBrowserConfig | None]:
+    """``bus``: ``enabled`` (bool, default false), ``browser`` (BusBrowserConfig fields)."""
     section = data.get('bus', {})
     if not isinstance(section, dict):
         raise DeployConfigError('deploy.json field "bus" must be an object')
-    unknown = set(section) - {'enabled'}
+    unknown = set(section) - {'enabled', 'browser'}
     if unknown:
         raise DeployConfigError(f'deploy.json field "bus" has unknown keys: {", ".join(sorted(unknown))}')
     enabled = section.get('enabled', False)
     if not isinstance(enabled, bool):
         raise DeployConfigError('deploy.json field "bus.enabled" must be true or false')
-    return enabled
+    browser_section = section.get('browser')
+    if browser_section is None:
+        return enabled, None
+    if not enabled:
+        raise DeployConfigError('deploy.json field "bus.browser" needs "bus.enabled": true')
+    if not isinstance(browser_section, dict):
+        raise DeployConfigError('deploy.json field "bus.browser" must be an object')
+    unknown = set(browser_section) - {'path', 'public', 'auth'}
+    if unknown:
+        raise DeployConfigError(f'deploy.json field "bus.browser" has unknown keys: {", ".join(sorted(unknown))}')
+    path = _clean_path(browser_section.get('path', '/_bus'), 'bus.browser.path')
+    public = browser_section.get('public', [])
+    if not isinstance(public, list) or not all(isinstance(p, str) and _CHANNEL_PATTERN_RE.match(p) for p in public):
+        raise DeployConfigError(
+            'deploy.json field "bus.browser.public" must be a list of channels relative to the project '
+            '(dot-separated lowercase segments, optionally ending in .*; "*" for all)'
+        )
+    auth = browser_section.get('auth')
+    if auth is not None:
+        auth = _clean_path(auth, 'bus.browser.auth')
+    if not public and auth is None:
+        raise DeployConfigError('deploy.json field "bus.browser" needs "public" channels or an "auth" path')
+    return enabled, BusBrowserConfig(path=path, public=tuple(public), auth=auth)
 
 
 def _parse_greyid(data: dict) -> GreyIDConfig:
@@ -807,6 +851,7 @@ def load_deploy_config() -> DeployConfig:
     if default_backend is None and len(backends) == 1:
         default_backend = backends[0]
 
+    bus_enabled, bus_browser = _parse_bus(data)
     # Local postgres/minio default to the Django setup; FastAPI-only projects opt in.
     config = DeployConfig(
         django=django,
@@ -823,7 +868,8 @@ def load_deploy_config() -> DeployConfig:
         max_body_size=_parse_max_body_size(data),
         database_connection_limit=_parse_database(data),
         greyid=_parse_greyid(data),
-        bus_enabled=_parse_bus(data),
+        bus_enabled=bus_enabled,
+        bus_browser=bus_browser,
     )
     config = _apply_compose_profiles_fallback(config)
     _validate_components(config)

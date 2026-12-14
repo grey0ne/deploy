@@ -299,6 +299,20 @@
           "type": "boolean",
           "default": false,
           "description": "The message bus of the balancer: the backends get BUS_URL and BUS_TOKEN (generated into env.dev / env.prod) and may publish and subscribe to the channels PROJECT_NAME.*"
+        },
+        "browser": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Browsers subscribe to the project's channels over a WebSocket the balancer serves at path on the project's sites (same origin as the pages); the backends publish (busx, or POST http://proxy:7070/publish). See deploy/proxy/README.md",
+          "properties": {
+            "path": {"type": "string", "default": "/_bus", "description": "Path of the endpoint on every site of the project"},
+            "public": {
+              "type": "array",
+              "items": {"type": "string", "pattern": "^(\\*|[a-z0-9_-]+(\\.[a-z0-9_-]+)*(\\.\\*)?)$"},
+              "description": "Channels anybody may subscribe to, relative to the project: main_page, game.* (PROJECT_NAME.game.*), * for all"
+            },
+            "auth": {"type": "string", "description": "Path of the site checking the other subscriptions: GET <auth>?channel=<name> with the browser's cookies; 2xx allows, 401/403/404 refuse"}
+          }
         }
       },
       "description": "The message bus of the shared balancer (WebSocket on its internal port, channels per project)"

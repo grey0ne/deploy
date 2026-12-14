@@ -22,6 +22,9 @@ type Table struct {
 	hosts        map[string]*siteHandler
 	tunnelServer *TunnelServer
 	tunnelClient *TunnelClient
+	mesh         *Mesh
+	// browserRoutes: the signatures of the browsers' bus routes (browser.go).
+	browserRoutes map[string]bool
 }
 
 type siteHandler struct {
@@ -34,11 +37,15 @@ type routeHandler struct {
 	proxy http.Handler
 }
 
-func buildTable(files map[string]*ParsedFile, transports *Transports, nodes *NodeRegistry) *Table {
-	table := &Table{hosts: map[string]*siteHandler{}}
+func buildTable(files map[string]*ParsedFile, transports *Transports, bus *Bus) *Table {
+	nodes := bus.Nodes
+	table := &Table{hosts: map[string]*siteHandler{}, browserRoutes: map[string]bool{}}
 	for _, file := range files {
 		if file.TunnelServer != nil {
 			table.tunnelServer = file.TunnelServer
+		}
+		if file.Mesh != nil {
+			table.mesh = file.Mesh
 		}
 		if file.TunnelClient != nil {
 			table.tunnelClient = file.TunnelClient
@@ -47,9 +54,14 @@ func buildTable(files map[string]*ParsedFile, transports *Transports, nodes *Nod
 			handler := &siteHandler{Site: site}
 			for _, route := range site.Routes {
 				var proxy http.Handler
-				if route.Node != "" {
+				switch {
+				case route.Browser != nil:
+					endpoint := &browserEndpoint{route: route.Browser, signature: route.Browser.signature(site.Domains, route.Path), bus: bus, site: handler}
+					table.browserRoutes[endpoint.signature] = true
+					proxy = endpoint
+				case route.Node != "":
 					proxy = newNodeProxy(route, nodes)
-				} else {
+				default:
 					proxy = newReverseProxy(route, transports.Get(route.Timeout))
 				}
 				handler.routes = append(handler.routes, routeHandler{Route: route, proxy: proxy})

@@ -100,7 +100,7 @@ func (p *Proxy) Reload() {
 		slog.Error("config file rejected", "error", err)
 	}
 	p.accepted = accepted
-	table := buildTable(accepted, p.transports, p.Bus.Nodes)
+	table := buildTable(accepted, p.transports, p.Bus)
 	p.table.Store(table)
 	p.certs.Refresh(usedCerts(table))
 	slog.Info("config loaded", "files", len(accepted), "domains", strings.Join(table.domains(), " "))
@@ -113,6 +113,8 @@ func (p *Proxy) Reload() {
 		busClients = append(busClients, file.BusClients...)
 	}
 	p.Bus.Update(busClients)
+	p.Bus.UpdateBrowserRoutes(table.browserRoutes)
+	p.Bus.Mesh.Update(table.mesh)
 	var ports []Port
 	for _, file := range accepted {
 		ports = append(ports, file.Ports...)
@@ -177,6 +179,9 @@ func usedCerts(table *Table) map[certKey]bool {
 	if server := table.tunnelServer; server != nil && !server.TLS.ACME {
 		used[certKey{server.TLS.Cert, server.TLS.Key}] = true
 	}
+	if mesh := table.mesh; mesh != nil && !mesh.TLS.ACME {
+		used[certKey{mesh.TLS.Cert, mesh.TLS.Key}] = true
+	}
 	return used
 }
 
@@ -201,9 +206,17 @@ func (p *Proxy) tunnelServer(host string) *TunnelServer {
 	return nil
 }
 
-// knownHost: a site, the tunnel endpoint or a domain of a tunnel.
+// meshDomain: the mesh config when the host is its domain.
+func (p *Proxy) meshDomain(host string) *Mesh {
+	if mesh := p.table.Load().mesh; mesh != nil && mesh.Domain == host {
+		return mesh
+	}
+	return nil
+}
+
+// knownHost: a site, the tunnel endpoint, the mesh domain or a domain of a tunnel.
 func (p *Proxy) knownHost(host string) bool {
-	return p.site(host) != nil || p.tunnelServer(host) != nil || p.tunnels.known(host)
+	return p.site(host) != nil || p.tunnelServer(host) != nil || p.meshDomain(host) != nil || p.tunnels.known(host)
 }
 
 // tlsFor returns the TLS settings of the host; tunnel domains always use ACME.
@@ -213,6 +226,9 @@ func (p *Proxy) tlsFor(host string) (TLSConfig, bool) {
 	}
 	if server := p.tunnelServer(host); server != nil {
 		return server.TLS, true
+	}
+	if mesh := p.meshDomain(host); mesh != nil {
+		return mesh.TLS, true
 	}
 	if p.tunnels.known(host) {
 		return TLSConfig{ACME: true}, true
@@ -264,6 +280,10 @@ func (p *Proxy) HTTPSHandler() http.Handler {
 		}
 		if server := p.tunnelServer(host); server != nil {
 			p.tunnels.ServeConnect(w, r, server, func(domain string) bool { return p.site(domain) != nil })
+			return
+		}
+		if p.meshDomain(host) != nil {
+			p.Bus.Mesh.ServeMesh(w, r)
 			return
 		}
 		if p.tunnels.known(host) {
