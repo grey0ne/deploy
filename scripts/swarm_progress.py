@@ -141,7 +141,9 @@ def wait_for_stack(
     started = clock()
     last_lines: dict[str, str] = {}
     converged_since: dict[str, float] = {}
-    reported_tasks: set[str] = set()
+    # The tasks' history before the deploy: their failures are old news (a service whose image did
+    # not change keeps its old rejected tasks, which would otherwise look like this deploy's).
+    reported_tasks: set[str] = {task.id for service in before.values() for task in service.tasks}
     while True:
         now = clock()
         elapsed = int(now - started)

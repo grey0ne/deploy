@@ -108,6 +108,15 @@ class WaitForStackTest(unittest.TestCase):
         self.assertEqual(err.count('demo_django.1 failed: task: non-zero exit (1)'), 1)
         self.assertIn('update rollback_completed', err)
 
+    def test_old_failures_of_an_unchanged_image_are_not_reported(self) -> None:
+        old_reject = task_line('r', NEW, 'Shutdown', 'Rejected 28 hours ago', '"error creating vxlan interface: file exists"')
+        before = snapshot(service_line('demo_django', 't1', NEW), task_line('a', NEW, 'Running', 'Running 28 hours ago'), old_reject)
+        after = snapshot(service_line('demo_django', 't2', NEW), task_line('c', NEW, 'Running', 'Running 1 second ago'),
+                         task_line('a', NEW, 'Shutdown', 'Shutdown 1 second ago'), old_reject)
+        result, _, err = run_wait(before, [after])
+        self.assertTrue(result)
+        self.assertNotIn('vxlan', err)
+
     def test_unchanged_stack(self) -> None:
         result, out, _ = run_wait(self.before, [self.before])
         self.assertTrue(result)
