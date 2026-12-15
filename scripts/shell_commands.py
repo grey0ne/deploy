@@ -40,12 +40,63 @@ else
 fi
 """
 
+# The swarm's ports (2377/tcp management, 7946/tcp+udp gossip, 4789/udp VXLAN) listen on every
+# address of the server, the public one too. Nodes talk over private addresses only, so the ports
+# are dropped for any other source. Own nft table (never Docker's, never `flush ruleset`), loaded
+# atomically and again at boot by its unit; idempotent. DEPLOY_SERVER_ROOT: the tests' scratch root.
+SWARM_FIREWALL_TABLE = "deploy_swarm"
+
+CLOSE_SWARM_PORTS = f"""
+SWARM_FW_ROOT="${{DEPLOY_SERVER_ROOT:-}}"
+SWARM_FW_RULES="$SWARM_FW_ROOT/etc/deploy/swarm-firewall.nft"
+SWARM_FW_UNIT="$SWARM_FW_ROOT/etc/systemd/system/deploy-swarm-firewall.service"
+if ! command -v nft > /dev/null; then
+    print_status "Installing nftables"
+    DEBIAN_FRONTEND=noninteractive apt-get install -y nftables > /dev/null
+fi
+mkdir -p "$(dirname "$SWARM_FW_RULES")" "$(dirname "$SWARM_FW_UNIT")"
+cat > "$SWARM_FW_RULES" <<'EOF'
+table inet {SWARM_FIREWALL_TABLE}
+delete table inet {SWARM_FIREWALL_TABLE}
+table inet {SWARM_FIREWALL_TABLE} {{
+    chain input {{
+        type filter hook input priority filter; policy accept;
+        iifname "lo" accept
+        ip saddr {{ 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 }} accept
+        tcp dport {{ 2377, 7946 }} drop
+        udp dport {{ 4789, 7946 }} drop
+    }}
+}}
+EOF
+cat > "$SWARM_FW_UNIT" <<'EOF'
+[Unit]
+Description=Docker Swarm ports closed to public addresses (deploy)
+Before=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/deploy/swarm-firewall.nft
+
+[Install]
+WantedBy=multi-user.target
+EOF
+if nft -f "$SWARM_FW_RULES"; then
+    systemctl daemon-reload
+    systemctl enable --quiet deploy-swarm-firewall.service
+    print_status "Swarm ports closed to public addresses"
+else
+    print_error "Swarm firewall rules not applied"
+fi
+"""
+
 def get_init_swarm_script() -> str:
     return f"""
         {PRINT_COMMAND}
         {GET_ADDR}
         {get_login_registry_script()}
         {JOIN_SWARM}
+        {CLOSE_SWARM_PORTS}
     """
 
 CREATE_PRODNET = """
@@ -60,6 +111,7 @@ def get_init_balancer_script() -> str:
         {PRINT_COMMAND}
         {GET_ADDR}
         {JOIN_SWARM}
+        {CLOSE_SWARM_PORTS}
         {CREATE_PRODNET}
     """
 
