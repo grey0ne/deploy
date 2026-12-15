@@ -21,7 +21,7 @@ from scripts.constants import DEPLOY_DIR, project_env
 from scripts.paths import GENERATED_COMPOSE_DIR
 from scripts.printing import print_status
 
-HOSTMETRICS_VERSION = '0.1.0'
+HOSTMETRICS_VERSION = '0.1.1'
 HOSTMETRICS_DIR = os.path.join(DEPLOY_DIR, 'hostmetrics')
 HOSTMETRICS_PORT = 9100
 # The service's name on prodnet: the scrape target is `hostmetrics:9100`

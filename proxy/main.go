@@ -18,7 +18,7 @@ import (
 	"time"
 )
 
-const version = "0.7.0"
+const version = "0.7.1"
 
 func main() {
 	var options Options

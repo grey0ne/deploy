@@ -14,8 +14,8 @@ from scripts.deploy_config import DeployConfig, GoConfig, SpaConfig
 
 GENERATED_DIR = os.path.join(COMPOSE_DIR, 'generated')
 
-GO_IMAGE = 'golang:1.27.4-alpine3.23'
-GO_RUNTIME_IMAGE = 'alpine:3.23.2'
+GO_IMAGE = 'golang:1.27.5-alpine3.24'
+GO_RUNTIME_IMAGE = 'alpine:3.24.1'
 AIR_VERSION = 'v1.67.4'
 # HTTP port of the Go server inside the container (routes of go.paths)
 GO_PORT = 8080

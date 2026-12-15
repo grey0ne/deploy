@@ -63,7 +63,10 @@ def up(args: list[str]) -> None:
     # Shared Postgres/MinIO with the project's accounts, before the backends connect.
     ensure_dev_shared(get_deploy_config())
     # --remove-orphans: the former per-project postgres/minio containers (their volumes stay).
-    run(dev_compose('up', '-d', '--remove-orphans'))
+    # --build: a changed image (a new GO_IMAGE, the dependencies) is rebuilt, from the cache when
+    # nothing changed; without it a container stays on its old image (a go.mod needing a newer Go
+    # then fails to build).
+    run(dev_compose('up', '-d', '--build', '--remove-orphans'))
 
 
 def rebuild(_args: list[str]) -> None:
