@@ -408,6 +408,7 @@ Data:
 |---|---|
 | `dumpdev`, `restoredev` | The project's database in the shared dev Postgres to / from `backup/<project>dev.sql`. |
 | `greyiddevclient` | The dev OAuth client at Grey ID: when the project uses Grey ID (deploy.json `greyid.enabled`, else a `GREYID_CLIENT_ID` line in `env.dev` or `env.prod`) and `env.dev` has no `GREYID_CLIENT_SECRET`, creates `PROJECT_NAME_dev` (named "PROJECT_NAME (dev)") with the redirect URIs on the dev `PROJECT_DOMAIN` + `greyid.redirect_paths` and writes `GREYID_CLIENT_ID` / `GREYID_CLIENT_SECRET` into `env.dev`; the token `GREYID_ADMIN_TOKEN` is read from `~/environment/env.deploy`. The secret is never printed; recreate the dev containers (`pc up`) to use it. `--rotate`: a new secret of the existing client (a leaked one, or an env.dev that lost it), written the same way. |
+| `e2e` | The browser tests of `e2e/` (see *Browser tests*): `pc e2e [playwright test args]`. |
 | `load_fixtures` | Dev data from `fixtures/*.json` (or the named files) through every backend that implements loading (see *Fixtures*); says which ones do not. |
 | `shared` | docker compose of the shared dev Postgres and MinIO: `pc shared logs -f postgres`. |
 | `dumpprod`, `restoreprod <db> <file>` | Production Postgres to `backup/<project>.sql` / from a file. |
@@ -431,6 +432,29 @@ Production:
 | `execprod [<backend>] …` | One-off command in the production image of the project's backend: `manage.py …` (Django), the binary (Go), the given command (FastAPI); with several backends the first argument names one. |
 | `listprodcommands` | The commands `execprod` runs in each backend (`manage.py help --commands`, go_utils `app help`; FastAPI has no list). |
 | `logsprod <service>` | `docker service logs` of a production service. |
+
+### Browser tests (`pc e2e`)
+
+`pc e2e [playwright test args]` runs the project's Playwright tests of `<project>/e2e/` the same way
+in every project (`scripts/e2e.py`): in a container of Playwright's image, the version pinned
+exactly in `e2e/package.json` (nothing installed on the host), with NSS's certutil added
+(`docker/Dockerfile.playwright`, built once per version as `deploy-playwright:v<version>`). The
+dependencies live in the volume `<PROJECT_NAME>-e2e-node-modules`, installed again when
+`package.json` or `package-lock.json` changes.
+
+- `E2E_BASE_URL` chooses the site (default `https://PROJECT_DOMAIN` of env.dev). On the dev site every
+  dev domain of the project is the host's balancer (`--add-host …:host-gateway`), and its dev
+  certificates are trusted inside the container (`scripts/e2e/container.sh`): Chromium (the user's
+  NSS database) and WebKit (the system store) check the certificate as the host's browsers do, Node
+  — the tests' own requests — through `NODE_EXTRA_CA_CERTS`. Playwright's Firefox reads no store but
+  its own profile: keep `ignoreHTTPSErrors: dev` for the firefox project only. A production URL
+  (`E2E_BASE_URL=https://example.com pc e2e --grep @smoke`) runs without the dev hosts and certificates.
+- The project's own preparation is `e2e/prepare.sh` (optional): bash from the project root before the
+  tests, with `E2E_BASE_URL` and `E2E_DEV` (`1` on the dev site) exported — dev sessions
+  (`pc go dev-session …`), fixtures, a reset of the tests' data. Each line it prints to stdout is a
+  variable for the tests, `E2E_<NAME>=<value>`; anything else goes to stderr.
+- The tests get `E2E_BASE_URL`, `E2E_DEV`, `CI` and every `E2E_*` variable of the environment
+  (env.dev, the shell) and of `prepare.sh`.
 
 ### Project commands (`custom_scripts/`)
 

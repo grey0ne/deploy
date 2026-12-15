@@ -86,6 +86,9 @@ COMMANDS: tuple[Command, ...] = (
             'deploy.json greyid) when env.dev has no GREYID_CLIENT_SECRET; writes GREYID_CLIENT_ID/SECRET into env.dev '
             '(never prints the secret); --rotate: a new secret of the existing client', 'scripts.greyid_client:greyiddevclient'),
     command('test', 'Tests in each backend container (pytest, go test ./...)', f'{DEV}:test', compose=True),
+    command('e2e', 'Browser tests of e2e/ (Playwright in its container, the dev certificates trusted there; '
+            'e2e/prepare.sh first): pc e2e [playwright test args]; E2E_BASE_URL (default https://PROJECT_DOMAIN)',
+            'scripts.e2e:e2e'),
     command('generatetypes', 'OpenAPI types into nextjs_frontend/api/apiTypes.ts', f'{DEV}:generatetypes',
             compose=True, requires='nextjs'),
     command('sh', 'bash in a running container: pc sh <service>', f'{DEV}:shell', compose=True),

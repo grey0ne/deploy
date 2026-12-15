@@ -1,0 +1,5 @@
+# The image of `pc e2e` (scripts/e2e.py): Playwright's own (its browsers and Node) with NSS's
+# certutil, which trusts the dev certificates in Chromium's database.
+ARG PLAYWRIGHT_VERSION
+FROM mcr.microsoft.com/playwright:v${PLAYWRIGHT_VERSION}-noble
+RUN apt-get update && apt-get install -y --no-install-recommends libnss3-tools && rm -rf /var/lib/apt/lists/*
