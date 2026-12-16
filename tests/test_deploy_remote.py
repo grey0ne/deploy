@@ -3,7 +3,6 @@ server, a node of the balancer over its public HTTPS listener (proxy 0.9.0 remot
 
 Run from the project root: python3.15 -m unittest discover deploy/tests
 """
-import itertools
 import os
 import plistlib
 import subprocess
@@ -198,28 +197,28 @@ class DeployTest(unittest.TestCase):
 
 
 class EnsureDNSTest(unittest.TestCase):
-    def run_dns(self, answers, created: bool = True) -> mock.Mock:
+    def run_dns(self, ensured: bool, public: str | None) -> mock.Mock:
         from scripts import do_utils, server
-        ensure = mock.Mock(return_value=created)
-        with mock.patch.object(server, 'public_address', side_effect=answers), \
+        ensure = mock.Mock(return_value=ensured)
+        lookup = mock.Mock(return_value=public)
+        with mock.patch.object(server, 'public_address', lookup), \
                 mock.patch.object(do_utils, 'get_existing_droplet', return_value=object()), \
                 mock.patch.object(do_utils, 'get_public_address', return_value='203.0.113.7'), \
                 mock.patch.object(do_utils, 'ensure_a_record', ensure):
-            deploy_remote.ensure_dns(wait=1, poll=0)
-        return ensure
+            deploy_remote.ensure_dns()
+        return lookup
 
-    def test_existing_record_kept(self) -> None:
-        self.run_dns(['198.51.100.1']).assert_not_called()
+    def test_record_ensured_without_a_lookup(self) -> None:
+        # Like initinfra: the zone through the API, no DNS lookup to cache "no such host".
+        self.run_dns(True, None).assert_not_called()
 
-    def test_created_and_waited_for(self) -> None:
-        ensure = self.run_dns([None, None, None, '203.0.113.7'])
-        ensure.assert_called_once()
+    def test_other_provider_pointing_there(self) -> None:
+        self.run_dns(False, '203.0.113.7')
 
-    def test_never_seen(self) -> None:
+    def test_other_provider_pointing_elsewhere(self) -> None:
         from scripts.errors import EnvConfigError
         with self.assertRaises(EnvConfigError):
-            self.run_dns(itertools.repeat(None))
-
+            self.run_dns(False, '198.51.100.1')
 
 if __name__ == '__main__':
     unittest.main()

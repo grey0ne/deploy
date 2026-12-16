@@ -79,7 +79,26 @@ class ServerAddressTest(unittest.TestCase):
             self.assertEqual(server.ssh_command('root@1.2.3.4'), ['ssh', 'root@1.2.3.4'])
 
     def test_unknown_everywhere_keeps_the_domain(self) -> None:
-        with self.unresolvable(), mock.patch.object(project_env, 'project_domain', 'missing.example.com'):
+        with self.unresolvable(), mock.patch.object(project_env, 'project_domain', 'missing.example.com'), \
+                mock.patch.object(project_env, 'do_token', ''):
+            self.assertEqual(server.ssh_command(), ['ssh', 'root@missing.example.com'])
+
+    def test_zone_record_when_no_resolver_has_it(self) -> None:
+        # Created a moment ago: public DNS still answers "no such host", the zone has it.
+        from scripts import do_utils
+        with self.unresolvable(), mock.patch.object(project_env, 'project_domain', 'missing.example.com'), \
+                mock.patch.object(project_env, 'do_token', 't'), \
+                mock.patch.object(do_utils, 'list_domain_zones', return_value=['example.com']), \
+                mock.patch.object(do_utils, 'get_a_records', return_value=[{'data': '203.0.113.9'}]) as records:
+            self.assertEqual(server.ssh_command(),
+                             ['ssh', '-o', 'HostKeyAlias=missing.example.com', 'root@203.0.113.9'])
+        records.assert_called_once_with('example.com', 'missing.example.com')
+
+    def test_zone_api_failure_keeps_the_domain(self) -> None:
+        from scripts import do_utils
+        with self.unresolvable(), mock.patch.object(project_env, 'project_domain', 'missing.example.com'), \
+                mock.patch.object(project_env, 'do_token', 't'), \
+                mock.patch.object(do_utils, 'list_domain_zones', side_effect=OSError('down')):
             self.assertEqual(server.ssh_command(), ['ssh', 'root@missing.example.com'])
 
     def test_https_error_reports_connection_failure(self) -> None:

@@ -24,7 +24,6 @@ import plistlib
 import shlex
 import subprocess
 import tempfile
-import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -234,35 +233,21 @@ def ensure_remote_balancer() -> None:
         raise EnvConfigError(f'the balancer runs {deployed or "no proxy"}: remote nodes need proxy {minimum}+')
 
 
-DNS_WAIT = 180  # seconds for a new record to reach public DNS
-DNS_POLL = 5
-
-
-def ensure_dns(wait: float = DNS_WAIT, poll: float = DNS_POLL) -> None:
-    """PROJECT_DOMAIN points at the balancer: kept when it resolves, else created at the address
-    of the droplet DO_DROPLET_NAME (DigitalOcean DNS) and waited for in public DNS — the deploy
-    reaches the server by that name (ssh, the https checks), so it runs before anything else
-    touches the server."""
+def ensure_dns() -> None:
+    """PROJECT_DOMAIN points at the balancer's server, the droplet DO_DROPLET_NAME — as initinfra does
+    it: the record checked and created in the zone through the DigitalOcean API (ensure_a_record), never
+    looked up in DNS first. A domain of another DNS provider must already point there. The deploy
+    then reaches the server by the domain (scripts/server.py: a record too new to resolve yet is
+    found in the zone)."""
+    from scripts.do_utils import ensure_a_record, get_existing_droplet, get_public_address
     from scripts.server import public_address
     domain = project_env.project_domain
-    address = public_address(domain)
-    if address:
-        print_status(f'DNS: {domain} -> {address}')
-        return
-    from scripts.do_utils import ensure_a_record, get_existing_droplet, get_public_address
     droplet = get_existing_droplet(project_env.do_droplet_name)
     server = get_public_address(droplet) if droplet else None
     if server is None:
-        raise EnvConfigError(f'{domain} has no A record and the droplet {project_env.do_droplet_name} (DO_DROPLET_NAME) '
-                             'was not found: point the domain at the balancer\'s server')
-    if not ensure_a_record(domain, server):
-        raise EnvConfigError(f'{domain} has no A record pointing at the balancer ({server})')
-    print_status(f'DNS: {domain} -> {server} created, waiting for public DNS')
-    deadline = time.monotonic() + wait
-    while public_address(domain) != server:
-        if time.monotonic() >= deadline:
-            raise EnvConfigError(f'{domain} -> {server} is not in public DNS after {wait:.0f} s: run the deploy again later')
-        time.sleep(poll)
+        raise EnvConfigError(f'the droplet {project_env.do_droplet_name} (DO_DROPLET_NAME) of the balancer was not found')
+    if not ensure_a_record(domain, server) and public_address(domain) != server:
+        raise EnvConfigError(f'{domain} does not point at the balancer ({server})')
 
 
 def build_binary(goos: str, goarch: str, main: str, out: str) -> None:

@@ -598,8 +598,9 @@ deployremote` (instead of `deployprod`):
 2. the machine: `NODE_MACHINE` in env.prod — `local` or `user@host` (ssh) —, its directory
    `NODE_DIR` (default `~/grey/<project>`) and its platform (`uname -sm`: macOS or Linux, arm64 or
    x86_64);
-3. the balancer at a version with remote nodes (rolled out like `deployprod` does it), the DNS
-   record of `PROJECT_DOMAIN` (kept when it resolves, else created at the droplet `DO_DROPLET_NAME`),
+3. the DNS record of `PROJECT_DOMAIN` first, as `initinfra` makes it (at the droplet
+   `DO_DROPLET_NAME`, through the DigitalOcean API; a domain of another provider must already point
+   there), then the balancer at a version with remote nodes (rolled out like `deployprod` does it),
    the project's proxy file (routes `node: PROJECT_NAME`, its client with `remote_nodes: true`);
 4. the binary built here for the machine (`CGO_ENABLED=0`), copied with `env.sh` (env.base and
    env.prod as `export NAME='value'`, mode 0600; `NODE_URL`, `PROJECT_VERSION` of

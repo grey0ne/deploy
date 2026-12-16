@@ -6,7 +6,10 @@ made before the record existed (initinfra itself resolves the domain before crea
 macOS keeps such answers for the SOA minimum TTL of the zone). Then the address comes from public
 DNS over HTTPS — the answer Let's Encrypt and the users get — and ssh connects to it with
 ``HostKeyAlias=PROJECT_DOMAIN``, so the server's key is still checked against the domain's
-known_hosts entry. Nothing is stored: a stale saved IP could point a deploy at another server.
+known_hosts entry. A record created a moment ago (initinfra, deployremote) may be in no resolver
+yet — one asked before it existed keeps "no such host" for the zone's SOA minimum TTL —: then the
+address is the record of the domain's zone in the DigitalOcean account (DO_TOKEN), its source.
+Nothing is stored: a stale saved IP could point a deploy at another server.
 """
 import functools
 import json
@@ -47,17 +50,34 @@ def public_address(domain: str) -> str | None:
     return None
 
 
+def zone_address(domain: str) -> str | None:
+    """The address of the domain's A record in its DigitalOcean zone (None: no token, no such zone
+    or record, the API failed)."""
+    if not project_env.do_token:
+        return None
+    from scripts.do_utils import find_zone, get_a_records, list_domain_zones
+    try:
+        zone = find_zone(domain, list_domain_zones())
+        records = get_a_records(zone, domain) if zone else []
+    except Exception:  # noqa: BLE001 — only a fallback: ssh reports the failure
+        return None
+    return records[0]['data'] if records else None
+
+
 @functools.cache
 def host_of(domain: str) -> str:
-    """The domain itself when it resolves locally, else its public address (warned once)."""
+    """The domain itself when it resolves locally, else its public address, else its zone's record
+    (warned once)."""
     if resolves_locally(domain):
         return domain
-    address = public_address(domain)
+    address, source = public_address(domain), 'public DNS'
+    if address is None:
+        address, source = zone_address(domain), 'its DigitalOcean zone'
     if address is None:
         return domain  # ssh reports the failure
     print_warning(
         f'{domain} does not resolve here yet (a cached answer from before its DNS record existed): '
-        f'connecting to {address} from public DNS'
+        f'connecting to {address} from {source}'
     )
     return address
 
