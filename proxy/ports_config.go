@@ -42,8 +42,8 @@ const (
 	portSMTP = "smtp"
 )
 
-// reservedPorts: the proxy's own listeners (http, https, the bus).
-var reservedPorts = []int{80, 443, 7070}
+// reservedPorts: the proxy's own listeners (http, https, the bus, the metrics).
+var reservedPorts = []int{80, 443, 7070, 9090}
 
 func validatePort(config PortConfig, domains map[string]bool) (Port, error) {
 	port := Port{Port: config.Port, Node: config.Node, Target: config.Target, Protocol: config.Protocol}

@@ -220,7 +220,7 @@ QUIT and STARTTLS itself; after the handshake the node gets the decrypted sessio
 is dropped, the client starts again with EHLO); a client without TLS is handed over at its first
 other command (the node's greeting and its reply to the replayed EHLO are dropped). Bytes sent
 together with STARTTLS close the connection (command injection, CVE-2011-0411); at most 20
-commands and lines of 1000 bytes before that. Ports 80, 443 and 7070 are the proxy's own; a
+commands and lines of 1000 bytes before that. Ports 80, 443, 7070 and 9090 are the proxy's own; a
 port belongs to one file. Port streams count as in-flight requests of their node: a draining
 node with long sessions (IMAP IDLE) is closed by its own drain timeout. Logs: `port: listening`,
 `port: connection` (port, node, remote, duration, error).
@@ -238,6 +238,25 @@ Let's Encrypt certificates are requested as soon as a domain appears in the conf
 is logged) and renewed by autocert 30 days before they expire, in the running process. Accounts
 and certificates live in `-acme-cache`.
 
+## Metrics
+
+`-metrics :9090` (deploy's compose files) serves `GET /metrics` in the Prometheus text format on the
+proxy's networks, never published: the metrics project scrapes `proxy:9090` over prodnet (job `balancer`).
+A host label is a domain of the config (or of a connected tunnel); any other `Host` is `unknown`, so
+scanners do not multiply the series (`metrics.go`).
+
+| Metric | |
+|---|---|
+| `proxy_requests_total{listener, host, status}` | every request that reached a handler (`listener` http, https, tunnel); 421/404 of unknown hosts, 413, 404 of no route included |
+| `proxy_request_duration_seconds{listener, host}` | its time (VictoriaMetrics histogram, `vmrange`); upgrades (101) left out |
+| `proxy_upstream_errors_total{host, status}` | the backend failed: 502, 503 (no node), 504, 413 (body over the limit while streaming), 499 (the client went away) |
+| `proxy_connections_closed_total{listener, result}` | `served` (≥ 1 request or an upgrade), `tls_failed` (no handshake: scanners, unknown names, plain HTTP on 443, an empty connection), `bad_request` (bytes but no valid request: net/http answered 400/431 itself, never logged), `empty` (plain HTTP listener: nothing sent) |
+| `proxy_open_connections{listener}` | open now; an upgraded (WebSocket) connection leaves the count |
+| `proxy_tls_handshake_errors_total{reason}` | from net/http's error log (debug level, not printed): `unknown_sni`, `no_sni` (by IP), `not_tls`, `protocol` (old versions, no common cipher), `certificate` (ACME, the client refused ours), `eof`, `timeout`, `other` |
+| `proxy_certificate_expiry_timestamp_seconds{domain, source}` | NotAfter of each domain's certificate: `acme` read from the cache (never starts an issuance), `file` the loaded pair; 0 = none yet |
+| `proxy_config_rejected_files`, `proxy_config_domains` | the last reload |
+| `proxy_version_info{version}`, `process_*`, `go_*` | |
+
 ## Flags
 
 | Flag | Default | |
@@ -246,6 +265,7 @@ and certificates live in `-acme-cache`.
 | `-http`, `-https` | `:80`, `:443` | listeners |
 | `-poll` | `2s` | check interval of the config and certificate files |
 | `-bus` | empty | address of the message bus listener (`:7070` in deploy's compose files); empty disables it. Never publish it |
+| `-metrics` | empty | address of the metrics listener (`:9090` in deploy's compose files); empty disables it. Never publish it |
 | `-acme-cache` | empty | ACME cache directory; empty disables ACME |
 | `-acme-email` | empty | Let's Encrypt account contact |
 | `-acme-directory` | Let's Encrypt production | e.g. the staging directory for tests |

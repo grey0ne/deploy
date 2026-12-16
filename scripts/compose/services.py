@@ -35,8 +35,11 @@ CENTRIFUGO_IMAGE = 'centrifugo/centrifugo:v6.10.2'
 # Production: built locally and pushed with the project images; the name has no project in it,
 # so every project of the registry namespace refers to the same balancer image. Bump the version
 # with every change of deploy/proxy: dev rebuilds only a missing tag, deployprod rolls out a new one.
-PROXY_VERSION = '0.7.1'
+PROXY_VERSION = '0.8.0'
 DEV_PROXY_IMAGE = f'deploy-proxy:{PROXY_VERSION}'
+# The balancer's metrics (GET /metrics, Prometheus text) on its networks only, never published:
+# the metrics project scrapes `proxy:9090` over prodnet. Reserved for the nodes' ports (proxy/ports_config.go).
+PROXY_METRICS_PORT = 9090
 PROXY_DIR = os.path.join(DEPLOY_DIR, 'proxy')
 PROD_BALANCER_DIR = '/app/balancer'
 # Site files of all projects on the server, one per project
@@ -596,7 +599,7 @@ def build_dev_balancer_compose(extra_ports: tuple[int, ...] = ()) -> dict:
                 'image': DEV_PROXY_IMAGE,
                 'build': {'context': PROXY_DIR},
                 'container_name': 'proxy',
-                'command': ['-config', '/config', '-bus', f':{BUS_PORT}'],
+                'command': ['-config', '/config', '-bus', f':{BUS_PORT}', '-metrics', f':{PROXY_METRICS_PORT}'],
                 'volumes': [
                     f'{project_env.proxy_config_dir}:/config:ro',
                     f'{project_env.ssl_certs_dir}:/app/ssl:ro',
@@ -637,8 +640,9 @@ def build_prod_balancer_compose(extra_ports: tuple[int, ...] = ()) -> dict:
                     '-config', '/config',
                     '-acme-cache', '/acme',
                     '-acme-email', project_env.acme_email,
-                    # The message bus on prodnet only: the port is not published.
+                    # The message bus and the metrics on prodnet only: the ports are not published.
                     '-bus', f':{BUS_PORT}',
+                    '-metrics', f':{PROXY_METRICS_PORT}',
                 ],
                 'volumes': [
                     f'{PROD_PROXY_SITES_DIR}:/config:ro',

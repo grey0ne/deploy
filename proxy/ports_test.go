@@ -289,6 +289,7 @@ func TestPortConfig(t *testing.T) {
 	for name, port := range map[string]string{
 		"reserved":         "{port: 443, node: greymail}",
 		"bus listener":     "{port: 7070, node: greymail}",
+		"metrics listener": "{port: 9090, node: greymail}",
 		"out of range":     "{port: 70000, node: greymail}",
 		"smtp without tls": "{port: 25, node: greymail, protocol: smtp}",
 		"unknown protocol": "{port: 25, node: greymail, protocol: http}",

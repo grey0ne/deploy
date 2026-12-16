@@ -99,7 +99,7 @@ func (p *Proxy) connectTunnel(ctx context.Context, config *TunnelClient) error {
 	stop := context.AfterFunc(ctx, func() { _ = session.Close() })
 	defer stop()
 	server := &http.Server{
-		Handler:           logRequests(p.tunnelLocalHandler(config)),
+		Handler:           p.logRequests(listenerTunnel, p.tunnelLocalHandler(config)),
 		ReadHeaderTimeout: 30 * time.Second,
 		IdleTimeout:       120 * time.Second,
 		ErrorLog:          slog.NewLogLogger(slog.Default().Handler(), slog.LevelDebug),

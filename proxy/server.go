@@ -46,6 +46,8 @@ type Proxy struct {
 	reloadMu sync.Mutex
 	accepted map[string]*ParsedFile
 	dirState string
+	// rejected: the config files the last reload refused (the metric proxy_config_rejected_files).
+	rejected int
 
 	// Dev side of the tunnel; the dialer and the TLS config are replaced in tests.
 	tunnelMu   sync.Mutex
@@ -99,6 +101,7 @@ func (p *Proxy) Reload() {
 	for _, err := range errs {
 		slog.Error("config file rejected", "error", err)
 	}
+	p.rejected = len(errs)
 	p.accepted = accepted
 	table := buildTable(accepted, p.transports, p.Bus)
 	p.table.Store(table)
@@ -272,7 +275,7 @@ func (p *Proxy) TLSConfig() *tls.Config {
 // HTTPSHandler serves the sites, the tunnel endpoint and the domains of the tunnels. The
 // sites of the config win over tunnels, also when a site appears after a tunnel connected.
 func (p *Proxy) HTTPSHandler() http.Handler {
-	return logRequests(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return p.logRequests(listenerHTTPS, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		host := requestHost(r)
 		if site := p.site(host); site != nil {
 			site.ServeHTTP(w, r)
@@ -306,7 +309,7 @@ func (p *Proxy) HTTPHandler() http.Handler {
 	if p.acme != nil {
 		handler = p.acme.HTTPHandler(handler)
 	}
-	return logRequests(handler)
+	return p.logRequests(listenerHTTP, handler)
 }
 
 // StartServing enables certificate warm-up: the http-01 challenge needs the http listener.

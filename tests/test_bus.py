@@ -98,8 +98,9 @@ class ComposeTest(unittest.TestCase):
             proxy = compose['services']['proxy']
             self.assertIn('-bus', proxy['command'])
             self.assertEqual(proxy['command'][proxy['command'].index('-bus') + 1], ':7070')
+            self.assertEqual(proxy['command'][proxy['command'].index('-metrics') + 1], ':9090')
             published = [p if isinstance(p, str) else str(p['published']) for p in proxy['ports']]
-            self.assertFalse(any('7070' in p for p in published))
+            self.assertFalse(any('7070' in p or '9090' in p for p in published))
 
 
 if __name__ == '__main__':

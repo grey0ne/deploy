@@ -147,6 +147,7 @@ func proxyError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, context.DeadlineExceeded) || errors.As(err, &netErr) && netErr.Timeout():
 		status = http.StatusGatewayTimeout
 	}
+	observeUpstreamError(requestHost(r), status)
 	if status != 499 {
 		slog.Warn("upstream error", "host", r.Host, "path", r.URL.Path, "status", status, "error", err)
 	}
@@ -199,10 +200,11 @@ func (t *Transports) Get(timeout time.Duration) *http.Transport {
 	return transport
 }
 
-// logRequests writes one access log line per request.
-func logRequests(next http.Handler) http.Handler {
+// logRequests writes one access log line per request and counts it (metrics.go).
+func (p *Proxy) logRequests(listener string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
+		countRequest(r)
 		recorder := &statusRecorder{ResponseWriter: w}
 		// The line is written also when the handler aborts the response (http.ErrAbortHandler:
 		// ReverseProxy when the upstream's body breaks off), with aborted=true: otherwise the
@@ -213,6 +215,8 @@ func logRequests(next http.Handler) http.Handler {
 			if status == 0 {
 				status = http.StatusOK
 			}
+			duration := time.Since(start)
+			observeRequest(listener, p.hostLabel(requestHost(r)), status, duration)
 			attrs := []any{
 				"host", r.Host,
 				"method", r.Method,
@@ -220,7 +224,7 @@ func logRequests(next http.Handler) http.Handler {
 				"proto", r.Proto,
 				"status", status,
 				"bytes", recorder.bytes,
-				"duration", time.Since(start).Round(time.Millisecond),
+				"duration", duration.Round(time.Millisecond),
 				"ip", clientIP(r),
 			}
 			if recovered == nil {
