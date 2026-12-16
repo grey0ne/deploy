@@ -169,8 +169,8 @@
           "description": "Mount the certificate of PROJECT_DOMAIN at /certs: the dev balancer files (TLS_CERT_FILE, TLS_KEY_FILE) or the Let's Encrypt cache of the production proxy (TLS_ACME_CACHE_DIR, TLS_DOMAIN)"
         },
         "transport": {
-          "enum": ["http", "node"],
-          "description": "How the balancer reaches the HTTP server: http (an upstream on the port, default) or node (the service connects to the balancer itself: go_utils nodex, NODE_URL; proxy/NODES.md)"
+          "enum": ["http", "node", "remote"],
+          "description": "How the balancer reaches the HTTP server: http (an upstream on the port, default), node (the service connects to the balancer itself: go_utils nodex, NODE_URL; proxy/NODES.md) or remote (a node on a machine outside the server, deployed by pc deployremote)"
         },
         "environments": {
           "type": "array",

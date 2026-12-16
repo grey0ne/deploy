@@ -18,6 +18,7 @@ from scripts.go_format import check_go_format
 from scripts.registry_cleanup import clean_registry
 from scripts.helpers import remote_command_output, run_command, run_remote_commands
 from scripts.paths import GO_DIR
+from scripts.errors import EnvConfigError
 from scripts.printing import print_status
 from scripts.constants import (
     PROJECT_DIR, project_env, get_docker_image_prefix, check_registry_config, COMPOSE_DIR, BASE_ENV_FILE, PROD_ENV_FILE,
@@ -171,6 +172,8 @@ def copy_container_files(config: DeployConfig) -> None:
 def deploy_production():
     check_registry_config()
     config = get_deploy_config()
+    if config.go_remote:
+        raise EnvConfigError('go.transport "remote": the project runs outside the server, deploy it with pc deployremote')
     check_container_files(config)  # before the version bump: fail without side effects
     if config.spa.enabled:
         check_spa_sources(config.spa)  # before the version bump: fail without side effects

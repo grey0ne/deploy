@@ -137,6 +137,10 @@ COMMANDS: tuple[Command, ...] = (
     # Production
     command('deployprod deploy', 'Build, push and deploy the production stack (migrations, proxy config)',
             'scripts.deploy_production:deploy_production', group='Production', env='prod', takes_args=False),
+    command('deployremote', 'Deploy a project with go.transport "remote": the Go backend built for and run on the machine '
+            'NODE_MACHINE of env.prod ("local" or user@host; launchd or systemd --user, in NODE_DIR, default ~/grey/<project>), '
+            'connected to the balancer over https://PROJECT_DOMAIN/_grey/node; the server gets only the proxy file and DNS',
+            'scripts.deploy_remote:deploy_remote', group='Production', env='prod', takes_args=False),
     command('removeprod', 'Remove the project runtime from the server (stack, proxy sites, env files, images); '
             'keeps the database, S3 and backend_data: pc removeprod [--yes]',
             'scripts.remove_production:remove_production', group='Production', env='prod'),

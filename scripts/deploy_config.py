@@ -18,8 +18,8 @@ from scripts.printing import print_error
 DEPLOY_CONFIG_FILE = os.path.join(PROJECT_DIR, 'deploy.json')
 
 BackendName = Literal['django', 'fastapi', 'go']
-GoTransport = Literal['http', 'node']
-GO_TRANSPORTS: tuple[GoTransport, ...] = ('http', 'node')
+GoTransport = Literal['http', 'node', 'remote']
+GO_TRANSPORTS: tuple[GoTransport, ...] = ('http', 'node', 'remote')
 BACKENDS: tuple[BackendName, ...] = ('django', 'fastapi', 'go')
 
 DEFAULT_SERVICES = {
@@ -128,7 +128,9 @@ class GoConfig:
     tls_certs: bool = False
     # How the balancer reaches the HTTP server: "http" (an upstream on the container's port) or
     # "node" (the service connects to the balancer itself, go_utils nodex: NODE_URL, no port;
-    # proxy/NODES.md).
+    # proxy/NODES.md) or "remote" (a node too, but in production it runs on a machine outside the
+    # server and connects over the public HTTPS listener: deployed by `pc deployremote`, never
+    # by deployprod; in dev it is a node like any other).
     transport: GoTransport = 'http'
 
 
@@ -248,8 +250,13 @@ class DeployConfig:
 
     @property
     def go_node(self) -> bool:
-        """The Go backend is a node of the balancer (go.transport "node")."""
-        return self.go.enabled and self.go.transport == 'node'
+        """The Go backend is a node of the balancer (go.transport "node" or "remote")."""
+        return self.go.enabled and self.go.transport in ('node', 'remote')
+
+    @property
+    def go_remote(self) -> bool:
+        """The Go backend runs outside the server in production (go.transport "remote")."""
+        return self.go.enabled and self.go.transport == 'remote'
 
     @property
     def bus_client(self) -> bool:
@@ -524,7 +531,9 @@ def _parse_go(data: dict) -> GoConfig:
         raise DeployConfigError('deploy.json field "go.migrate_command" must be a string')
     transport = section.get('transport', 'http')
     if transport not in GO_TRANSPORTS:
-        raise DeployConfigError(f'deploy.json field "go.transport" must be "http" or "node", got: {transport!r}')
+        raise DeployConfigError(f'deploy.json field "go.transport" must be "http", "node" or "remote", got: {transport!r}')
+    if transport == 'remote' and ports:
+        raise DeployConfigError('deploy.json field "go.ports": not supported with "go.transport": "remote"')
     if transport != 'node' and any(p.tls or p.protocol != 'tcp' for p in ports):
         raise DeployConfigError(
             'deploy.json field "go.ports": "tls" and "protocol" are served by the balancer, '
