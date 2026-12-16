@@ -3,7 +3,8 @@ place of node_exporter + cAdvisor), one per node and shared by every project lik
 
 It reads the host's /proc, cgroups, filesystems and the containers' config.v2.json read-only (no
 Docker socket) and serves the Prometheus text format on port 9100 of the shared network — never
-routed by the proxy. The metrics project's VictoriaMetrics scrapes `hostmetrics:9100`.
+routed by the proxy. The metrics project's VictoriaMetrics scrapes `hostmetrics:9100`; the metrics
+project's app reads the containers' logs from `POST hostmetrics:9100/logs` (its cursor kept there).
 
 Like the balancer: the image `<registry>/<namespace>/deploy-hostmetrics:<HOSTMETRICS_VERSION>` is
 built and pushed once per version (its sources are fingerprinted, proxy_image.py), and `deployprod`
@@ -21,7 +22,7 @@ from scripts.constants import DEPLOY_DIR, project_env
 from scripts.paths import GENERATED_COMPOSE_DIR
 from scripts.printing import print_status
 
-HOSTMETRICS_VERSION = '0.1.1'
+HOSTMETRICS_VERSION = '0.2.0'
 HOSTMETRICS_DIR = os.path.join(DEPLOY_DIR, 'hostmetrics')
 HOSTMETRICS_PORT = 9100
 # The service's name on prodnet: the scrape target is `hostmetrics:9100`

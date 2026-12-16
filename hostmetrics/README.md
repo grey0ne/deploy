@@ -1,7 +1,7 @@
 # hostmetrics
 
 The metrics of a server and of its Docker containers in the Prometheus text format, on
-`:9100/metrics` (and `GET /health`): the subset of [node_exporter] and [cAdvisor] the Grey projects
+`:9100/metrics` (and `GET /health`), and the containers' logs on `POST /logs` (below): the subset of [node_exporter] and [cAdvisor] the Grey projects
 use, under their metric names and units, so the usual queries work. One process, standard library
 only, every value read fresh at each scrape from files of the host mounted read-only.
 
@@ -38,6 +38,30 @@ Swarm), `service`, `stack`:
 Itself: `hostmetrics_build_info{version}`, `hostmetrics_errors_total{source}` — scrapes in which
 reading a source (stat, load, memory, filesystem, disk, network, containers) failed. A failing
 source never fails the scrape; alert on this counter growing (a new kernel or Docker layout).
+
+## Logs
+
+`POST /logs` with `{"cursor": {...}, "max_bytes": n}` returns the messages Docker's json-file driver
+wrote after the cursor:
+
+```json
+{"cursor": {"<container id>": {"ino": 1234, "off": 5678}},
+ "entries": [{"time": "…", "stream": "stdout", "log": "…", "container": "money_money-go.1.abc",
+              "service": "money_money-go", "stack": "money"}],
+ "more": false}
+```
+
+The reader keeps the cursor (hostmetrics keeps no state) and sends it back. A position is the
+file's inode and the offset after the last whole message: a rotation renames `<id>-json.log` to
+`.1`, `.2` with the same inode, so the rest of the old file is read before the new one; a position
+whose file was rotated away starts at the oldest file kept, a container not in the cursor at the
+start of its current file. The parts of a line Docker split (16 KiB each, the last one ending with
+the newline) are joined, a message is cut at 256 KiB (`truncated`); a line still being written is
+left for the next request. `max_bytes` (default 4 MiB, at most 32 MiB) is shared by the containers,
+at least 256 KiB each, and one message is always read whole; `more` asks to come again at once.
+The cursor returned holds only the containers that still have a directory (stopped ones are read
+until they are removed). Only the log files and `Name` and `Config.Labels` of config.v2.json are
+read — never `Config.Env`.
 
 ## Mounts
 

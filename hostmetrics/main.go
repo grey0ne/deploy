@@ -105,6 +105,7 @@ func main() {
 
 	mux := http.NewServeMux()
 	mux.Handle("GET /metrics", c)
+	mux.HandleFunc("POST /logs", c.ServeLogs)
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok\n")) })
 	srv := &http.Server{Addr: *listen, Handler: mux, ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 30 * time.Second}
 	c.Log.Info("hostmetrics listening", "addr", *listen, "version", version)

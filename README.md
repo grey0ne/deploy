@@ -532,6 +532,12 @@ stack and service (`container_*`, the names of cAdvisor). It reads the host's `/
 no Docker socket. One per node (stack `hostmetrics`, global mode) on `prodnet`, port 9100, never
 routed by the proxy; the metrics project scrapes `hostmetrics:9100`.
 
+It also serves the containers' logs: `POST /logs` returns what Docker's json-file driver wrote
+since a cursor the reader sends (the inode and offset per container; the rotated `-json.log.1`, `.2`
+are followed, the parts of a split line joined), each message with its container, service and
+stack. hostmetrics keeps no state and knows no destination: the metrics project reads it every few
+seconds, keeps the cursor and stores the messages, as it scrapes the metrics.
+
 Like the balancer it is shared by every project of the server: `deployprod` builds and pushes
 `<registry>/<namespace>/deploy-hostmetrics:<HOSTMETRICS_VERSION>` once per version and starts or
 upgrades the stack when the server runs none or an older one (never a downgrade). Production only:
