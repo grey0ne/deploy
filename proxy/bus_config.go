@@ -25,14 +25,19 @@ type BusClientConfig struct {
 	// channel under prefix), all inside the client's namespace.
 	Publish   []string `yaml:"publish"`
 	Subscribe []string `yaml:"subscribe"`
+	// RemoteNodes: the client's nodes may also connect from outside the server's network, over
+	// the public HTTPS listener at https://<a domain of a site routing to node: <name>>/_grey/node
+	// (a service on another machine). Off by default: nodes dial the internal listener (-bus).
+	RemoteNodes bool `yaml:"remote_nodes"`
 }
 
 // BusClient is a validated BusClientConfig.
 type BusClient struct {
-	Name      string
-	TokenHash [32]byte
-	Publish   ChannelPatterns
-	Subscribe ChannelPatterns
+	Name        string
+	TokenHash   [32]byte
+	Publish     ChannelPatterns
+	Subscribe   ChannelPatterns
+	RemoteNodes bool
 }
 
 // ChannelPatterns: exact channel names and prefixes ("a.b.*" is the prefix "a.b.").
@@ -116,7 +121,7 @@ func validateBusClient(config BusClientConfig) (*BusClient, error) {
 	if !busNameRE.MatchString(config.Name) {
 		return nil, fmt.Errorf("name %q: lowercase letters, digits, _ and - expected", config.Name)
 	}
-	client := &BusClient{Name: config.Name}
+	client := &BusClient{Name: config.Name, RemoteNodes: config.RemoteNodes}
 	raw, err := hex.DecodeString(config.TokenSHA256)
 	if err != nil || len(raw) != len(client.TokenHash) {
 		return nil, fmt.Errorf("%s: token_sha256 must be 64 hex characters", config.Name)

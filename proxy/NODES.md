@@ -30,6 +30,7 @@ Raw TCP ports of a service (greymail SMTP/IMAP) are not affected.
 | 3b | TCP ports of the nodes (SMTP, IMAP): the proxy listens and carries connections over port streams; TLS from the first byte terminated by the proxy; deploy publishes the ports on the balancer | done: proxy 0.6.0 (`ports.go`), go_utils `nodex.Listen`/`ListenTCP`, `go.ports` with transport node |
 | 3c | SMTP STARTTLS terminated by the proxy (`protocol: smtp`) | done: proxy 0.6.0 (`smtp.go`); greymail drops its own TLS with the pilot |
 | 3d | Pilot greymail (HTTP, bus, SMTP 25 with STARTTLS, IMAPS 993 through the proxy) | in production since 2026-12-14 (proxy 0.6.0, go_utils v0.24.1); the switch cost ~30 s of mail (ports republished on the proxy after the old container stopped) |
+| 3e | Remote nodes: a node on another machine connects over the public HTTPS listener (`https://<its site's domain>/_grey/node`, TLS), the client allowing it with `remote_nodes: true` | done: proxy 0.9.0 (`AcceptRemote`, `TestRemoteNode`), go_utils `nodex` with an https `NODE_URL`; first user greyci (ci.grey.one) |
 | 4 | Metrics and `/health`: metrics over the connection, `http_sd_configs` from the balancer for VictoriaMetrics, `/health` answered from the registry; no METRICS_ADDR listener | planned |
 | 5 | Every Go project; remove `httpx.Serve`, `metricsx.Serve` and the Go `upstream:` routes | planned |
 | 6 | Python projects: stay on HTTP upstreams, or an ASGI adapter | to decide |
@@ -161,3 +162,9 @@ Findings that shape the design:
    terminated TLS `X-Node-TLS-Version`, `X-Node-TLS-Cipher`, `X-Node-TLS-Server-Name`; the bodies
    are the connection's bytes. A node without a listener of the port answers 404. The stream is
    an in-flight request.
+9. Remote nodes. A node outside the server's network sends the same upgrade over TLS to the public
+   HTTPS listener: `GET /_grey/node` on a domain of its site (SNI and `Host`), HTTP/1.1 (ALPN
+   `http/1.1`). The proxy accepts it only for a bus client with `remote_nodes: true` whose file
+   routes that domain to `node: <client>` (403 otherwise, 401 for an unknown token); the rest is 1–8.
+   The listener's header timeout is cleared on the hijacked connection; the pings (30 s) detect a
+   node gone without closing, the node reconnects after a lost connection (nodex: up to 5 s).

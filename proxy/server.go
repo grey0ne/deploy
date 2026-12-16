@@ -278,6 +278,10 @@ func (p *Proxy) HTTPSHandler() http.Handler {
 	return p.logRequests(listenerHTTPS, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		host := requestHost(r)
 		if site := p.site(host); site != nil {
+			if r.URL.Path == RemoteNodePath && strings.EqualFold(r.Header.Get("Upgrade"), nodeProtocol) {
+				p.Bus.Nodes.AcceptRemote(w, r, p.Bus, site)
+				return
+			}
 			site.ServeHTTP(w, r)
 			return
 		}

@@ -23,7 +23,10 @@ import (
 // A control stream says when the node is ready and when it drains; the proxy keeps that state
 // itself and never asks the HTTP/2 connection under its own lock.
 const (
-	NodePath        = "/node"
+	NodePath = "/node"
+	// RemoteNodePath: where a node outside the server's network connects, on the public HTTPS
+	// listener of a domain of its own site (remote_nodes: true): https://ci.example.com/_grey/node.
+	RemoteNodePath  = "/_grey/node"
 	nodeProtocol    = "grey-node/1"
 	nodeControlPath = "/_node/control"
 	// nodeBusPath: the bus stream the proxy opens when the node says "bus" (bus.go, streamWire).
@@ -58,6 +61,8 @@ type nodeConn struct {
 	client   *BusClient
 	instance string
 	remote   string
+	// external: connected over the public HTTPS listener (RemoteNodePath), not -bus.
+	external bool
 	cc       *http2.ClientConn
 	conn     net.Conn
 	state    atomic.Int32
@@ -117,7 +122,7 @@ func (n *NodeRegistry) Update(clients map[[32]byte]*BusClient) {
 	var stale []*nodeConn
 	for _, list := range n.nodes {
 		for _, c := range list {
-			if current, ok := clients[c.client.TokenHash]; !ok || !current.Same(c.client) {
+			if current, ok := clients[c.client.TokenHash]; !ok || !current.Same(c.client) || (c.external && !current.RemoteNodes) {
 				stale = append(stale, c)
 			}
 		}
@@ -144,6 +149,36 @@ func (n *NodeRegistry) Close() {
 
 // Accept serves the upgrade of an authenticated client into a node connection, until it ends.
 func (n *NodeRegistry) Accept(w http.ResponseWriter, r *http.Request, client *BusClient) {
+	n.accept(w, r, client, false)
+}
+
+// AcceptRemote serves a node connecting from outside over the public HTTPS listener: the client
+// must allow it (remote_nodes) and the site of the request's domain must route to it.
+func (n *NodeRegistry) AcceptRemote(w http.ResponseWriter, r *http.Request, bus *Bus, site *siteHandler) {
+	if r.ProtoMajor != 1 {
+		http.Error(w, "HTTP/1.1 with Upgrade: "+nodeProtocol+" expected", http.StatusBadRequest)
+		return
+	}
+	client, why := bus.authenticate(r)
+	if client == nil {
+		slog.Warn("node: rejected remote connection", append([]any{"remote", r.RemoteAddr, "host", requestHost(r)}, why...)...)
+		http.Error(w, "unknown node token", http.StatusUnauthorized)
+		return
+	}
+	if !client.RemoteNodes {
+		slog.Warn("node: remote connection of a client without remote_nodes", "node", client.Name, "remote", r.RemoteAddr)
+		http.Error(w, "the nodes of "+client.Name+" may not connect from outside (remote_nodes)", http.StatusForbidden)
+		return
+	}
+	if !site.routesTo(client.Name) {
+		slog.Warn("node: remote connection on another site", "node", client.Name, "host", requestHost(r), "remote", r.RemoteAddr)
+		http.Error(w, requestHost(r)+" does not route to "+client.Name, http.StatusForbidden)
+		return
+	}
+	n.accept(w, r, client, true)
+}
+
+func (n *NodeRegistry) accept(w http.ResponseWriter, r *http.Request, client *BusClient, external bool) {
 	if !strings.EqualFold(r.Header.Get("Upgrade"), nodeProtocol) {
 		http.Error(w, "Upgrade: "+nodeProtocol+" expected", http.StatusBadRequest)
 		return
@@ -153,6 +188,7 @@ func (n *NodeRegistry) Accept(w http.ResponseWriter, r *http.Request, client *Bu
 	if err != nil {
 		return
 	}
+	_ = conn.SetDeadline(time.Time{}) // the listener's header timeout must not end the connection
 	if _, err := fmt.Fprintf(brw, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: %s\r\nConnection: Upgrade\r\n\r\n", nodeProtocol); err != nil || brw.Flush() != nil {
 		conn.Close()
 		return
@@ -169,7 +205,7 @@ func (n *NodeRegistry) Accept(w http.ResponseWriter, r *http.Request, client *Bu
 		conn.Close()
 		return
 	}
-	c := &nodeConn{client: client, instance: instance, remote: r.RemoteAddr, cc: cc, conn: conn}
+	c := &nodeConn{client: client, instance: instance, remote: r.RemoteAddr, external: external, cc: cc, conn: conn}
 	n.add(c)
 	defer n.remove(c)
 	n.control(c)
@@ -205,7 +241,7 @@ func (n *NodeRegistry) control(c *nodeConn) {
 			if c.State() == nodeConnecting {
 				c.state.Store(int32(nodeReady))
 				n.notify()
-				slog.Info("node: ready", "node", c.client.Name, "instance", c.instance, "remote", c.remote, "nodes", n.Count(c.client.Name)[nodeReady])
+				slog.Info("node: ready", "node", c.client.Name, "instance", c.instance, "remote", c.remote, "external", c.external, "nodes", n.Count(c.client.Name)[nodeReady])
 			}
 		case "draining":
 			c.state.Store(int32(nodeDraining))

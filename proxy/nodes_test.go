@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -70,8 +72,15 @@ func dialNodeWith(t *testing.T, busURL, token, name string, h http.Handler, with
 	if err != nil {
 		return nil, err
 	}
-	fmt.Fprintf(conn, "GET %s HTTP/1.1\r\nHost: proxy\r\nConnection: Upgrade\r\nUpgrade: %s\r\nAuthorization: Bearer %s\r\nX-Node-Instance: %s\r\n\r\n",
-		NodePath, nodeProtocol, token, name)
+	return upgradeTestNode(t, conn, NodePath, "proxy", token, name, h, withBus)
+}
+
+// upgradeTestNode: the node's side of the protocol on an open connection — the upgrade, then
+// HTTP/2 with the proxy as the client.
+func upgradeTestNode(t *testing.T, conn net.Conn, path, host, token, name string, h http.Handler, withBus bool) (*testNode, error) {
+	t.Helper()
+	fmt.Fprintf(conn, "GET %s HTTP/1.1\r\nHost: %s\r\nConnection: Upgrade\r\nUpgrade: %s\r\nAuthorization: Bearer %s\r\nX-Node-Instance: %s\r\n\r\n",
+		path, host, nodeProtocol, token, name)
 	br := bufio.NewReader(conn)
 	resp, err := http.ReadResponse(br, nil)
 	if err != nil {
@@ -549,4 +558,117 @@ func TestNodeBus(t *testing.T) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
+}
+
+// ---- remote nodes: over the public HTTPS listener ----
+
+const remoteNodeConfig = `
+sites:
+  - domains: [ci.example.com]
+    tls: {acme: true}
+    routes: [{paths: [/], node: greyci}]
+  - domains: [mail.example.com]
+    tls: {acme: true}
+    routes: [{paths: [/api], node: greymail}]
+bus:
+  clients:
+    - {name: greyci, token_sha256: %s, publish: ["greyci.*"], remote_nodes: true}
+    - {name: greymail, token_sha256: %s, publish: ["greymail.*"]}
+`
+
+const tokenCI = "ci-token-0123456789abcdef0123456789abcdef012"
+
+type remoteEnv struct {
+	proxy  *Proxy
+	front  *httptest.Server
+	config string
+}
+
+func newRemoteEnv(t *testing.T) *remoteEnv {
+	t.Helper()
+	dir := t.TempDir()
+	config := filepath.Join(dir, "sites.yaml")
+	writeFile(t, config, fmt.Sprintf(remoteNodeConfig, tokenHash(tokenCI), tokenHash(tokenMail)))
+	proxy := NewProxy(Options{ConfigDir: dir, PollInterval: time.Hour})
+	proxy.Reload()
+	front := httptest.NewUnstartedServer(proxy.HTTPSHandler())
+	front.Config.ReadHeaderTimeout = 200 * time.Millisecond // must not end the node's connection
+	front.StartTLS()
+	t.Cleanup(func() {
+		proxy.Bus.Close()
+		front.Close()
+	})
+	return &remoteEnv{proxy: proxy, front: front, config: config}
+}
+
+// dial opens a TLS connection to the front as a client of host (SNI and Host).
+func (e *remoteEnv) dial(t *testing.T, host string) net.Conn {
+	t.Helper()
+	conn, err := tls.Dial("tcp", e.front.Listener.Addr().String(), &tls.Config{ServerName: host, InsecureSkipVerify: true, NextProtos: []string{"http/1.1"}}) //nolint:gosec // the test's certificate
+	if err != nil {
+		t.Fatal(err)
+	}
+	return conn
+}
+
+func (e *remoteEnv) get(t *testing.T, host, path string) (int, string) {
+	t.Helper()
+	req, _ := http.NewRequest(http.MethodGet, e.front.URL+path, nil)
+	req.Host = host
+	resp, err := e.front.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(body)
+}
+
+func (e *remoteEnv) waitReady(t *testing.T, name string, n int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for e.proxy.Bus.Nodes.Count(name)[nodeReady] != n {
+		if time.Now().After(deadline) {
+			t.Fatalf("%s: %v ready nodes, want %d", name, e.proxy.Bus.Nodes.Count(name), n)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func TestRemoteNode(t *testing.T) {
+	env := newRemoteEnv(t)
+	node, err := upgradeTestNode(t, env.dial(t, "ci.example.com"), RemoteNodePath, "ci.example.com", tokenCI, "mac", nodeApp("mac"), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.waitReady(t, "greyci", 1)
+	time.Sleep(300 * time.Millisecond) // past the listener's header timeout
+	if status, body := env.get(t, "ci.example.com", "/api/who"); status != http.StatusOK || !strings.HasPrefix(body, "mac HTTP/2.0 host=ci.example.com") || !strings.Contains(body, "proto=https") {
+		t.Fatalf("through the remote node: %d %s", status, body)
+	}
+	// Without the upgrade the path is the site's like any other (the node's own 404 here).
+	if status, body := env.get(t, "ci.example.com", RemoteNodePath); status != http.StatusNotFound || strings.Contains(body, "node") {
+		t.Fatalf("a plain request of the path: %d %s", status, body)
+	}
+
+	refused := func(host, token string, want int) {
+		t.Helper()
+		_, err := upgradeTestNode(t, env.dial(t, host), RemoteNodePath, host, token, "x", nodeApp("x"), false)
+		if err == nil || !strings.Contains(err.Error(), fmt.Sprint(want)) {
+			t.Errorf("%s with %.8s…: %v, want %d", host, token, err, want)
+		}
+	}
+	refused("ci.example.com", tokenHash(tokenCI), http.StatusUnauthorized) // the hash is no token
+	refused("mail.example.com", tokenCI, http.StatusForbidden)             // a site not routing to greyci
+	refused("mail.example.com", tokenMail, http.StatusForbidden)           // greymail: no remote_nodes
+
+	// remote_nodes turned off: the external node is closed.
+	writeFile(t, env.config, strings.Replace(fmt.Sprintf(remoteNodeConfig, tokenHash(tokenCI), tokenHash(tokenMail)), ", remote_nodes: true", "", 1))
+	env.proxy.Reload()
+	select {
+	case <-node.done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the external node is still connected after remote_nodes was removed")
+	}
+	refused("ci.example.com", tokenCI, http.StatusForbidden)
 }

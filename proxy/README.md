@@ -98,6 +98,7 @@ bus:
       token_sha256: <sha256 of the token, hex>   # the token stays in the service's env (BUS_TOKEN)
       publish: ["greymail.*"]         # exact names or "prefix.*"
       subscribe: ["greymail.*"]
+      remote_nodes: false             # true: its nodes may connect from another machine (Nodes below)
 ```
 
 - Authentication: `Authorization: Bearer <token>`, looked up by its SHA-256, so the config
@@ -197,6 +198,13 @@ measurements: [NODES.md](NODES.md). Logs: `node: ready|draining|gone` with the n
 A node that says `bus` on its control stream gets a bus stream on the same connection: it is a
 client of the message bus like a WebSocket one (same token, namespace and rules; logged
 `via="node <instance>"`).
+
+A node on another machine (a service outside the server's network: greyci on a build machine)
+connects the same way over the public HTTPS listener: `https://<a domain of its site>/_grey/node`
+(HTTP/1.1 `Upgrade: grey-node/1` in TLS, go_utils nodex with `NODE_URL=https://ci.grey.one/_grey/node`).
+Only a client with `remote_nodes: true`, only on a domain whose site routes to `node: <its name>`
+(else 403; an unknown token 401). A request of that path without the upgrade is the site's like any
+other. Turning `remote_nodes` off closes its external nodes. Logged `node: ready … external=true`.
 
 ## Ports
 

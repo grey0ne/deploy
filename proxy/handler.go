@@ -74,6 +74,16 @@ func buildTable(files map[string]*ParsedFile, transports *Transports, bus *Bus) 
 	return table
 }
 
+// routesTo: a route of the site goes to the nodes of the client.
+func (s *siteHandler) routesTo(node string) bool {
+	for _, route := range s.routes {
+		if route.Node == node {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *siteHandler) match(requestPath string) *routeHandler {
 	// Matched on the cleaned path like nginx locations; the upstream gets the original one.
 	cleaned := path.Clean("/" + requestPath)
