@@ -3,13 +3,17 @@ outside the server — the worker of a CI on a build machine. The program reache
 itself (over its public HTTPS, e.g. a duplex HTTP/2 channel through the balancer); the server is
 not touched: no stack, no proxy file, no DNS.
 
-The machine is ``REMOTE_MACHINE`` of env.prod: ``local`` (this computer) or ``user@host`` (ssh). In
-``REMOTE_DIR`` (default ``~/grey/<project>``) it gets the binary ``app`` (``remote.main``, built
-here for its platform), ``env.sh`` — only the variables ``remote.env`` names (and PROJECT_NAME,
-PROJECT_DOMAIN, PROJECT_VERSION), readable by the owner only: the server's secrets never leave
-env.prod — and ``logs/app.log``. It runs under the machine's own supervisor: a launchd agent on
-macOS, a systemd user unit on Linux; both start ``/bin/sh -c '. ./env.sh && exec ./app'``, so no
-secret is in the agent's or unit's file and SIGTERM reaches the program.
+The program has its own env file, environment/env.remote (``pc deployremote`` loads env.base +
+env.remote, never env.prod): the machine is its ``REMOTE_MACHINE`` — ``local`` (this computer) or
+``user@host`` (ssh). In ``REMOTE_DIR`` (default ``~/grey/<project>``) it gets the binary ``app``
+(``remote.main``, built here for its platform), ``env.sh`` — every variable of env.remote but
+those two, with PROJECT_NAME and PROJECT_DOMAIN of env.base and PROJECT_VERSION, readable by the
+owner only: the server's secrets in env.prod are never read — and ``logs/app.log``. It runs under the machine's own supervisor: a launchd agent on
+macOS, a systemd user unit on Linux; both start ``. ./env.sh && exec ./app``, so no secret is in the
+agent's or unit's file and SIGTERM reaches the program. On macOS that command is the executable of an
+app bundle ``<title>.app`` in ``REMOTE_DIR`` (remote.title, default the project's name; its icon of
+remote.icon, made there with sips and iconutil; signed ad hoc): macOS names a background item after
+its executable (the notification) and its bundle (Login Items), so people see the title, not "sh".
 
 Steps: gofmt, the build, the files, the restart, then a check that the service still runs a few
 seconds later. The version is the one in environment/version.
@@ -22,12 +26,12 @@ import tempfile
 import time
 from dataclasses import dataclass
 
-from scripts.constants import BASE_ENV_FILE, PROD_ENV_FILE, project_env
+from scripts.constants import BASE_ENV_FILE, project_env
 from scripts.deploy_config import RemoteConfig, get_deploy_config
 from scripts.env_files import parse_env_file
 from scripts.errors import EnvConfigError
 from scripts.go_format import check_go_format
-from scripts.paths import GO_DIR
+from scripts.paths import GO_DIR, PROJECT_DIR, REMOTE_ENV_FILE
 from scripts.printing import print_status
 from scripts.release import read_version
 
@@ -38,10 +42,19 @@ LOCAL = 'local'
 STOP_TIMEOUT = 30
 # The service must still run this long after the restart (a bad env.sh exits at once).
 SETTLE_SECONDS = 5
-# Always given to the program.
-ALWAYS = ('PROJECT_NAME', 'PROJECT_DOMAIN')
+# Given to the program from env.base.
+FROM_BASE = ('PROJECT_NAME', 'PROJECT_DOMAIN')
 # launchd starts agents with a bare PATH: the tools a build machine runs (git, docker, go).
 DEFAULT_PATH = '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin'
+# The app bundle being built on the machine (macOS), renamed to <title>.app when the binary is.
+STAGED_BUNDLE = 'staged.app'
+# The iconset of an icns: the sizes in points, each also @2x.
+ICON_SIZES = (16, 32, 128, 256, 512)
+# The icns as the custom icon of a file (Finder's way: com.apple.ResourceFork): an unsigned
+# background item is shown in Login Items with its executable's icon, not its bundle's.
+SET_FILE_ICON = ("function run(argv) { ObjC.import('AppKit'); "
+                 "const image = $.NSImage.alloc.initWithContentsOfFile(argv[0]); "
+                 "if (!$.NSWorkspace.sharedWorkspace.setIconForFileOptions(image, argv[1], 0)) throw new Error('not set') }")
 
 
 @dataclass(frozen=True)
@@ -71,7 +84,7 @@ class Machine:
 def machine_from(values: dict[str, str]) -> Machine:
     target = values.get(MACHINE_VAR, '').strip()
     if not target:
-        raise EnvConfigError(f'{MACHINE_VAR} is not set in env.prod: "{LOCAL}" or user@host of the machine the program runs on')
+        raise EnvConfigError(f'{MACHINE_VAR} is not set in env.remote: "{LOCAL}" or user@host of the machine the program runs on')
     return Machine(None if target == LOCAL else target)
 
 
@@ -85,6 +98,10 @@ def remote_dir(values: dict[str, str]) -> str:
 
 def service_label(project: str) -> str:
     return f'one.grey.{project}'
+
+
+def title_of(remote: RemoteConfig) -> str:
+    return remote.title or project_env.project_name
 
 
 def check_remote_config(remote: RemoteConfig) -> None:
@@ -106,16 +123,11 @@ def go_platform(uname: str) -> tuple[str, str]:
     return goos, goarch
 
 
-def passes(name: str, wanted: tuple[str, ...]) -> bool:
-    """The variable is one remote.env names (a name, or a prefix ending in "_")."""
-    if name in ALWAYS:
-        return True
-    return any(name == w or (w.endswith('_') and name.startswith(w)) for w in wanted)
-
-
-def service_environment(values: dict[str, str], wanted: tuple[str, ...], version: str) -> dict[str, str]:
-    """The program's environment on the machine: only what remote.env names."""
-    env = {k: v for k, v in values.items() if k not in (MACHINE_VAR, DIR_VAR) and passes(k, wanted)}
+def service_environment(base: dict[str, str], remote: dict[str, str], version: str) -> dict[str, str]:
+    """The program's environment on the machine: env.remote but where to install it, the project's
+    name and domain of env.base."""
+    env = {k: base[k] for k in FROM_BASE if k in base}
+    env.update({k: v for k, v in remote.items() if k not in (MACHINE_VAR, DIR_VAR)})
     env['PROJECT_VERSION'] = version
     env.setdefault('PATH', DEFAULT_PATH)
     return env
@@ -134,10 +146,77 @@ def start_command(directory: str) -> str:
     return f'cd {shlex.quote(directory)} && . ./env.sh && exec ./app'
 
 
-def launchd_plist(label: str, directory: str) -> bytes:
+def bundle_executable(directory: str, title: str) -> str:
+    """The launcher inside the app bundle: macOS shows its file name and its bundle's name."""
+    return f'{directory}/{title}.app/Contents/MacOS/{title}'
+
+
+def launcher_script(directory: str) -> str:
+    return '#!/bin/sh\n# Generated by deploy (pc deployremote); changes are overwritten.\n' + start_command(directory) + '\n'
+
+
+def info_plist(label: str, title: str, version: str, icon: bool) -> bytes:
+    """The bundle's Info.plist: a background app (no Dock icon) named ``title``."""
+    info: dict[str, object] = {
+        'CFBundleIdentifier': label,
+        'CFBundleName': title,
+        'CFBundleDisplayName': title,
+        'CFBundleExecutable': title,
+        'CFBundlePackageType': 'APPL',
+        'CFBundleInfoDictionaryVersion': '6.0',
+        'CFBundleShortVersionString': version,
+        'CFBundleVersion': version,
+        'LSUIElement': True,
+    }
+    if icon:
+        info['CFBundleIconFile'] = 'icon'
+    return plistlib.dumps(info)
+
+
+def bundle_script(directory: str, title: str, icon_ext: str) -> str:
+    """Completes the staged bundle on the machine: the launcher named ``title``, the icns of the copied
+    image (``icon_ext``: '' without one), an ad hoc signature."""
+    q = shlex.quote(directory)
+    lines = [
+        'set -e',
+        f'cd {q}/{STAGED_BUNDLE}/Contents',
+        f'mv MacOS/launcher MacOS/{shlex.quote(title)}',
+        f'chmod 755 MacOS/{shlex.quote(title)}',
+    ]
+    if icon_ext:
+        source = f'Resources/source{icon_ext}'
+        lines.append('mkdir Resources/icon.iconset')
+        for size in ICON_SIZES:
+            for scale, suffix in ((1, ''), (2, '@2x')):
+                px = size * scale
+                lines.append(f'sips -s format png -z {px} {px} {source} --out Resources/icon.iconset/icon_{size}x{size}{suffix}.png >/dev/null')
+        lines += ['iconutil -c icns Resources/icon.iconset -o Resources/icon.icns', f'rm -rf Resources/icon.iconset {source}']
+    # unsigned works too; a signature keeps the bundle whole in the system's eyes
+    lines.append(f'codesign --force --sign - {q}/{STAGED_BUNDLE} >/dev/null 2>&1 || true')
+    if icon_ext:
+        # after the signature: codesign refuses a file with a resource fork. The path is the final one's
+        # sibling now; the fork moves with the file.
+        icns = shlex.quote(f'{directory}/{STAGED_BUNDLE}/Contents/Resources/icon.icns')
+        launcher = shlex.quote(f'{directory}/{STAGED_BUNDLE}/Contents/MacOS/{title}')
+        lines.append(f'osascript -l JavaScript -e {shlex.quote(SET_FILE_ICON)} {icns} {launcher} >/dev/null || '
+                     'echo "warning: the launcher has no icon (Login Items shows a terminal)" >&2')
+    return '\n'.join(lines)
+
+
+def install_bundle_script(directory: str, title: str) -> str:
+    """The staged bundle in place of the old one (any other title's too)."""
+    return '\n'.join([
+        f'cd {shlex.quote(directory)}',
+        f'for b in *.app; do [ "$b" = {STAGED_BUNDLE} ] || [ ! -e "$b" ] || rm -rf "$b"; done',
+        f'mv {STAGED_BUNDLE} {shlex.quote(title + ".app")}',
+    ])
+
+
+def launchd_plist(label: str, directory: str, title: str) -> bytes:
     return plistlib.dumps({
         'Label': label,
-        'ProgramArguments': ['/bin/sh', '-c', start_command(directory)],
+        'ProgramArguments': [bundle_executable(directory, title)],
+        'AssociatedBundleIdentifiers': [label],
         'RunAtLoad': True,
         'KeepAlive': True,
         'ThrottleInterval': 5,
@@ -147,11 +226,11 @@ def launchd_plist(label: str, directory: str) -> bytes:
     })
 
 
-def systemd_unit(project: str, directory: str) -> str:
+def systemd_unit(title: str, directory: str) -> str:
     return '\n'.join([
         '# Generated by deploy (pc deployremote); changes are overwritten.',
         '[Unit]',
-        f'Description={project} (deploy.json "remote" of the project)',
+        f'Description={title}',
         'After=network-online.target',
         '',
         '[Service]',
@@ -222,13 +301,18 @@ def deploy_remote() -> None:
     check_remote_config(config.remote)
     print_status('Checking the Go sources with gofmt')
     check_go_format(GO_DIR)
-    values = {**parse_env_file(BASE_ENV_FILE), **parse_env_file(PROD_ENV_FILE)}
+    icon = os.path.join(PROJECT_DIR, config.remote.icon) if config.remote.icon else ''
+    if icon and not os.path.isfile(icon):
+        raise EnvConfigError(f'deploy.json remote.icon: {config.remote.icon} is not a file of the project')
+    base = parse_env_file(BASE_ENV_FILE)
+    values = parse_env_file(REMOTE_ENV_FILE, base)
     machine = machine_from(values)
     directory = machine.run(f'mkdir -p {remote_dir(values)}/logs && cd {remote_dir(values)} && pwd', capture=True).strip()
     goos, goarch = go_platform(machine.run('uname -sm', capture=True).strip())
     version = read_version()
     project = project_env.project_name
     label = service_label(project)
+    title = title_of(config.remote)
     print_status(f'Installing {project} {config.remote.main} {version} on {machine.name}: {directory}')
 
     q = shlex.quote(directory)
@@ -238,16 +322,35 @@ def deploy_remote() -> None:
         env_path = os.path.join(tmp, 'env.sh')
         fd = os.open(env_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, 'w', encoding='utf-8') as f:
-            f.write(env_script(service_environment(values, config.remote.env, version)))
+            f.write(env_script(service_environment(base, values, version)))
         service_path = os.path.join(tmp, 'service')
         with open(service_path, 'wb') as f:
-            f.write(launchd_plist(label, directory) if goos == 'darwin' else systemd_unit(project, directory).encode())
+            f.write(launchd_plist(label, directory, title) if goos == 'darwin' else systemd_unit(title, directory).encode())
         print_status(f'Copying the binary and env.sh to {machine.name}')
         machine.copy(binary, f'{q}/app.new')
         machine.copy(env_path, f'{q}/env.sh.new')
         machine.copy(service_path, f'{q}/service.new')
+        icon_ext = ''
+        if goos == 'darwin':
+            # the files under fixed names (scp's remote paths are not quoted), named by bundle_script
+            contents = f'{q}/{STAGED_BUNDLE}/Contents'
+            machine.run(f'set -e\nrm -rf {q}/{STAGED_BUNDLE}\nmkdir -p {contents}/MacOS {contents}/Resources')
+            info_path, launcher_path = os.path.join(tmp, 'Info.plist'), os.path.join(tmp, 'launcher')
+            with open(info_path, 'wb') as f:
+                f.write(info_plist(label, title, version, bool(icon)))
+            with open(launcher_path, 'w', encoding='utf-8') as f:
+                f.write(launcher_script(directory))
+            machine.copy(info_path, f'{contents}/Info.plist')
+            machine.copy(launcher_path, f'{contents}/MacOS/launcher')
+            if icon:
+                icon_ext = os.path.splitext(icon)[1].lower()
+                machine.copy(icon, f'{contents}/Resources/source{icon_ext}')
     machine.run(f'set -e\ncd {q}\nchmod 600 env.sh.new && mv env.sh.new env.sh\nchmod 755 app.new')
+    if goos == 'darwin':
+        print_status(f'Making {title}.app')
+        machine.run(bundle_script(directory, title, icon_ext))
     print_status(f'Restarting {label}')
-    machine.run(f'set -e\ncd {q}\nmv app.new app\n' + restart_script(goos, label, directory, f'{q}/service.new'))
+    bundle = install_bundle_script(directory, title) + '\n' if goos == 'darwin' else ''
+    machine.run(f'set -e\ncd {q}\nmv app.new app\n' + bundle + restart_script(goos, label, directory, f'{q}/service.new'))
     check_running(machine, goos, label, directory)
-    print_status(f'{project} {version} runs on {machine.name} ({label}; logs: {directory}/logs/app.log)')
+    print_status(f'{title} {version} runs on {machine.name} ({label}; logs: {directory}/logs/app.log)')

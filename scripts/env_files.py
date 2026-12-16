@@ -19,10 +19,11 @@ import shutil
 from collections.abc import Mapping
 from typing import Literal
 
-from scripts.paths import BASE_ENV_FILE, DEPLOY_ENV_FILE, DEV_ENV_FILE, LOCAL_ENV_FILE, PROD_ENV_FILE
+from scripts.paths import BASE_ENV_FILE, DEPLOY_ENV_FILE, DEV_ENV_FILE, LOCAL_ENV_FILE, PROD_ENV_FILE, REMOTE_ENV_FILE
 from scripts.printing import print_status, print_warning
 
-EnvKind = Literal['dev', 'prod']
+# remote: env.base + env.remote, the program of deploy.json "remote" (pc deployremote) without env.prod.
+EnvKind = Literal['dev', 'prod', 'remote']
 
 # Deploy credentials: read from DEPLOY_ENV_FILE; in env.prod they would reach the containers.
 DEPLOY_KEYS: tuple[str, ...] = ('REGISTRY_USERNAME', 'REGISTRY_PASSWORD', 'SENTRY_RELEASE_TOKEN', 'DO_TOKEN', 'GREYID_ADMIN_TOKEN')
@@ -87,7 +88,7 @@ def parse_env_file(path: str, defined: Mapping[str, str] | None = None) -> dict[
 
 def env_files(kind: EnvKind) -> list[str]:
     """Required files of the ``kind`` environment (optional ones are added by ``read_environment``)."""
-    return [BASE_ENV_FILE, DEV_ENV_FILE if kind == 'dev' else PROD_ENV_FILE]
+    return [BASE_ENV_FILE, {'dev': DEV_ENV_FILE, 'prod': PROD_ENV_FILE, 'remote': REMOTE_ENV_FILE}[kind]]
 
 
 def _warn_deploy_keys(path: str, values: Mapping[str, str]) -> None:
@@ -104,7 +105,8 @@ def read_environment(kind: EnvKind, base: Mapping[str, str]) -> dict[str, str]:
     paths = env_files(kind)
     for path in paths:
         if not os.path.isfile(path):
-            raise EnvFileError(f'{path} is required for {kind} commands but was not found')
+            example = f' (a copy of {os.path.basename(path)}.example to fill in)' if os.path.isfile(path + '.example') else ''
+            raise EnvFileError(f'{path} is required for {kind} commands but was not found{example}')
     if kind == 'prod' and os.path.isfile(DEPLOY_ENV_FILE):
         paths.insert(0, DEPLOY_ENV_FILE)
     if os.path.isfile(LOCAL_ENV_FILE):
@@ -140,4 +142,5 @@ def load_environment(kind: EnvKind) -> None:
     """Load the ``kind`` environment into ``os.environ`` (subprocesses inherit it). DEPLOY_ENV names
     it: deploy.json components limited to some ``environments`` follow it."""
     os.environ.update(read_environment(kind, os.environ))
-    os.environ['DEPLOY_ENV'] = kind
+    # the remote program belongs to production: deploy.json sections limited to prod stay on
+    os.environ['DEPLOY_ENV'] = 'prod' if kind == 'remote' else kind

@@ -1,5 +1,5 @@
 """deploy.json "remote" and `pc deployremote`: a program of the project (a CI worker) installed on
-a machine outside the server, with only the variables it is meant to have.
+a machine outside the server, with its own environment/env.remote and nothing of env.prod.
 
 Run from the project root: python3.15 -m unittest discover deploy/tests
 """
@@ -23,18 +23,26 @@ from scripts.deploy_config import (  # noqa: E402
 from scripts.errors import EnvConfigError  # noqa: E402
 
 REMOTE = DeployConfig(go=GoConfig(enabled=True, transport='node'), default_backend='go',
-                      remote=RemoteConfig(enabled=True, main='./cmd/worker', env=('WORKER_', 'DEPLOY_TIMEOUT')))
+                      remote=RemoteConfig(enabled=True, main='./cmd/worker'))
 
 
 class ConfigTest(unittest.TestCase):
     def test_parse(self) -> None:
         self.assertFalse(_parse_remote({}).enabled)
-        r = _parse_remote({'remote': {'main': './cmd/worker', 'env': ['WORKER_', 'X']}})
-        self.assertEqual((r.enabled, r.main, r.env), (True, './cmd/worker', ('WORKER_', 'X')))
-        for bad in ({'main': '../x'}, {}, {'main': './cmd/w', 'env': ['lower']}, {'main': './cmd/w', 'env': 'WORKER_'},
-                    {'main': './cmd/w', 'other': 1}):
+        r = _parse_remote({'remote': {'main': './cmd/worker'}})
+        self.assertEqual((r.enabled, r.main), (True, './cmd/worker'))
+        for bad in ({'main': '../x'}, {}, {'main': './cmd/w', 'other': 1}):
             with self.assertRaises(DeployConfigError, msg=bad):
                 _parse_remote({'remote': bad})
+        r = _parse_remote({'remote': {'main': './cmd/worker', 'title': 'Grey CI Worker', 'icon': 'img/w.svg'}})
+        self.assertEqual((r.title, r.icon), ('Grey CI Worker', 'img/w.svg'))
+        for bad in ({'title': 'a/b'}, {'title': '.hidden'}, {'title': "it's"}, {'title': 'x' * 65}, {'title': 'x '},
+                    {'icon': '../x.svg'}, {'icon': '/x.png'}, {'icon': 'x.jpg'}):
+            with self.assertRaises(DeployConfigError, msg=bad):
+                _parse_remote({'remote': {'main': './cmd/w', **bad}})
+        self.assertEqual(deploy_remote.title_of(RemoteConfig(enabled=True, main='./cmd/w')), project_env.project_name)
+        with self.assertRaisesRegex(DeployConfigError, 'env.remote'):
+            _parse_remote({'remote': {'main': './cmd/w', 'env': ['WORKER_']}})
 
     def test_no_remote_transport(self) -> None:
         with self.assertRaises(DeployConfigError):
@@ -66,13 +74,14 @@ class MachineTest(unittest.TestCase):
 
 
 class FilesTest(unittest.TestCase):
-    def test_environment_only_what_is_named(self) -> None:
-        values = {'PROJECT_NAME': 'demo', 'PROJECT_DOMAIN': 'd.example.com', 'WORKER_TOKEN': 't', 'WORKER_URL': 'u',
-                  'DEPLOY_TIMEOUT': '1h', 'DEPLOY_TIMEOUTX': 'no', 'DATABASE_PASSWORD': 'secret', 'SECRET_KEY': 'k',
-                  'REMOTE_MACHINE': 'local', 'REMOTE_DIR': '~/x', 'WORKER': 'no'}
-        env = deploy_remote.service_environment(values, REMOTE.remote.env, '0.1.2')
+    def test_environment_is_env_remote(self) -> None:
+        base = {'PROJECT_NAME': 'demo', 'PROJECT_DOMAIN': 'd.example.com', 'GREY_PROJECTS': 'no'}
+        remote = {'WORKER_TOKEN': 't', 'WORKER_URL': 'u', 'DEPLOY_TIMEOUT': '1h', 'REMOTE_MACHINE': 'local',
+                  'REMOTE_DIR': '~/x'}
+        env = deploy_remote.service_environment(base, remote, '0.1.2')
         self.assertEqual(sorted(env), ['DEPLOY_TIMEOUT', 'PATH', 'PROJECT_DOMAIN', 'PROJECT_NAME', 'PROJECT_VERSION',
                                        'WORKER_TOKEN', 'WORKER_URL'])
+        self.assertEqual(deploy_remote.service_environment(base, {'PATH': '/x'}, '1')['PATH'], '/x')
         self.assertEqual(env['PROJECT_VERSION'], '0.1.2')
         self.assertIn('/usr/bin', env['PATH'])
 
@@ -88,15 +97,26 @@ class FilesTest(unittest.TestCase):
         self.assertEqual(out.split('\0')[:-1], list(values.values()))
 
     def test_launchd(self) -> None:
-        plist = plistlib.loads(deploy_remote.launchd_plist('one.grey.demo', '/Users/ci/grey/demo'))
+        plist = plistlib.loads(deploy_remote.launchd_plist('one.grey.demo', '/Users/ci/grey/demo', 'Demo Worker'))
         self.assertEqual(plist['Label'], 'one.grey.demo')
-        self.assertEqual(plist['ProgramArguments'], ['/bin/sh', '-c', 'cd /Users/ci/grey/demo && . ./env.sh && exec ./app'])
+        # macOS names the background item after this file and its bundle, not "sh"
+        self.assertEqual(plist['ProgramArguments'],
+                         ['/Users/ci/grey/demo/Demo Worker.app/Contents/MacOS/Demo Worker'])
+        self.assertEqual(plist['AssociatedBundleIdentifiers'], ['one.grey.demo'])
+        self.assertEqual(deploy_remote.launcher_script('/Users/ci/grey/demo').splitlines()[-1],
+                         'cd /Users/ci/grey/demo && . ./env.sh && exec ./app')
+        info = plistlib.loads(deploy_remote.info_plist('one.grey.demo', 'Demo Worker', '1.2.3', icon=True))
+        self.assertEqual((info['CFBundleIdentifier'], info['CFBundleName'], info['CFBundleExecutable'], info['CFBundleIconFile']),
+                         ('one.grey.demo', 'Demo Worker', 'Demo Worker', 'icon'))
+        self.assertTrue(info['LSUIElement'])
+        self.assertNotIn('CFBundleIconFile', plistlib.loads(deploy_remote.info_plist('l', 't', '1', icon=False)))
         self.assertTrue(plist['KeepAlive'])
         self.assertEqual(plist['StandardOutPath'], '/Users/ci/grey/demo/logs/app.log')
         self.assertNotIn('EnvironmentVariables', plist)  # the secrets stay in env.sh
 
     def test_systemd(self) -> None:
-        unit = deploy_remote.systemd_unit('demo', '/home/ci/grey/demo')
+        unit = deploy_remote.systemd_unit('Demo Worker', '/home/ci/grey/demo')
+        self.assertIn('Description=Demo Worker', unit)
         self.assertIn("ExecStart=/bin/sh -c 'cd /home/ci/grey/demo && . ./env.sh && exec ./app'", unit)
         self.assertIn('Restart=always', unit)
         self.assertIn('TimeoutStopSec=30', unit)
@@ -114,15 +134,19 @@ class FilesTest(unittest.TestCase):
 class DeployTest(unittest.TestCase):
     """The whole run on this computer as the machine: the supervisor mocked; nothing of the server."""
 
-    def run_deploy(self, running: bool) -> tuple[str, list[str]]:
+    def run_deploy(self, running: bool, remote: RemoteConfig = REMOTE.remote,
+                   files: dict[str, str] | None = None) -> tuple[str, list[str]]:
         tmp = tempfile.mkdtemp()
+        for name, content in (files or {}).items():
+            with open(os.path.join(tmp, name), 'w') as f:
+                f.write(content)
         self.addCleanup(subprocess.run, ['rm', '-rf', tmp])
-        base, prod = os.path.join(tmp, 'env.base'), os.path.join(tmp, 'env.prod')
+        base, remote_env = os.path.join(tmp, 'env.base'), os.path.join(tmp, 'env.remote')
         node = os.path.join(tmp, 'node')
         with open(base, 'w') as f:
             f.write('PROJECT_NAME=demo\nGREY_PROJECTS=x\n')
-        with open(prod, 'w') as f:
-            f.write(f"REMOTE_MACHINE=local\nREMOTE_DIR={node}\nWORKER_TOKEN='s p'\nDATABASE_PASSWORD=db\n")
+        with open(remote_env, 'w') as f:
+            f.write(f"REMOTE_MACHINE=local\nREMOTE_DIR={node}\nWORKER_TOKEN='s p'\n")
         supervisor: list[str] = []
 
         def build(goos: str, goarch: str, main: str, out: str) -> None:
@@ -144,8 +168,10 @@ class DeployTest(unittest.TestCase):
 
         patches = [
             mock.patch.object(deploy_remote, 'BASE_ENV_FILE', base),
-            mock.patch.object(deploy_remote, 'PROD_ENV_FILE', prod),
-            mock.patch.object(deploy_remote, 'get_deploy_config', return_value=REMOTE),
+            mock.patch.object(deploy_remote, 'REMOTE_ENV_FILE', remote_env),
+            mock.patch('scripts.env_files.PROD_ENV_FILE', os.path.join(tmp, 'absent')),
+            mock.patch.object(deploy_remote, 'get_deploy_config', return_value=DeployConfig(remote=remote)),
+            mock.patch.object(deploy_remote, 'PROJECT_DIR', tmp),
             mock.patch.object(deploy_remote, 'check_go_format'),
             mock.patch.object(deploy_remote, 'read_version', return_value='1.2.3'),
             mock.patch.object(deploy_remote, 'build_binary', side_effect=build),
@@ -164,15 +190,38 @@ class DeployTest(unittest.TestCase):
 
     def test_local_run(self) -> None:
         node, supervisor = self.run_deploy(running=True)
-        self.assertEqual(sorted(os.listdir(node)), ['app', 'env.sh', 'logs', 'service.new'])
+        mac = os.uname().sysname == 'Darwin'
+        self.assertEqual(sorted(os.listdir(node)), ['app'] + (['demo.app'] if mac else []) + ['env.sh', 'logs', 'service.new'])
         self.assertEqual(os.stat(os.path.join(node, 'env.sh')).st_mode & 0o777, 0o600)
         with open(os.path.join(node, 'env.sh')) as f:
             env = f.read()
         self.assertIn("export WORKER_TOKEN='s p'", env)
         self.assertIn('export PROJECT_VERSION=1.2.3', env)
-        for absent in ('DATABASE_PASSWORD', 'REMOTE_MACHINE', 'GREY_PROJECTS', 'NODE_URL'):
+        self.assertIn('export PROJECT_NAME=demo', env)
+        for absent in ('REMOTE_MACHINE', 'REMOTE_DIR', 'GREY_PROJECTS', 'NODE_URL'):
             self.assertNotIn(absent, env)
         self.assertEqual(len(supervisor), 2)  # the restart, the status
+
+    @unittest.skipUnless(os.uname().sysname == 'Darwin', 'the app bundle is made on macOS (sips, iconutil)')
+    def test_bundle_with_title_and_icon(self) -> None:
+        remote = RemoteConfig(enabled=True, main='./cmd/worker', title='Demo Worker', icon='icon.svg')
+        node, _ = self.run_deploy(running=True, remote=remote, files={
+            'icon.svg': '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><rect width="8" height="8" fill="#26d"/></svg>',
+        })
+        bundle = os.path.join(node, 'Demo Worker.app', 'Contents')
+        self.assertEqual(sorted(os.listdir(node)), ['Demo Worker.app', 'app', 'env.sh', 'logs', 'service.new'])
+        launcher = os.path.join(bundle, 'MacOS', 'Demo Worker')
+        self.assertTrue(os.access(launcher, os.X_OK))
+        # the icon of the launcher file itself: Login Items shows it
+        self.assertIn('com.apple.ResourceFork', subprocess.run(['xattr', launcher], capture_output=True, text=True).stdout)
+        self.assertEqual(sorted(os.listdir(os.path.join(bundle, 'Resources'))), ['icon.icns'])
+        with open(os.path.join(bundle, 'Info.plist'), 'rb') as f:
+            self.assertEqual(plistlib.load(f)['CFBundleExecutable'], 'Demo Worker')
+
+    def test_missing_icon(self) -> None:
+        remote = RemoteConfig(enabled=True, main='./cmd/worker', icon='absent.svg')
+        with self.assertRaisesRegex(EnvConfigError, 'absent.svg'):
+            self.run_deploy(running=True, remote=remote)
 
     def test_not_running(self) -> None:
         with self.assertRaisesRegex(EnvConfigError, 'does not run'):

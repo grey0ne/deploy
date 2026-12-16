@@ -52,6 +52,8 @@ _PYTHON_VERSION_RE = re.compile(r'^3\.[0-9]+\.[0-9]+$')
 _APT_PACKAGE_RE = re.compile(r'^[a-z0-9][a-z0-9+.-]*$')
 _SIZE_RE = re.compile(r'^[1-9][0-9]*[kKmMgG]?$')
 _GO_MAIN_RE = re.compile(r'^\./[A-Za-z0-9_./-]*$')
+# A file name too (the app bundle and its executable): no slash, no quotes, no leading dot.
+_TITLE_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9 ._()-]{0,62}[A-Za-z0-9)]$|^[A-Za-z0-9]$')
 # Ports the application servers of the host project may not publish: the balancer owns them.
 RESERVED_PORTS = (80, 443)
 
@@ -136,13 +138,16 @@ class GoConfig:
 class RemoteConfig:
     """A program of the project run on a machine outside the server (deploy.json "remote"),
     installed by `pc deployremote`: e.g. the worker of a CI on a build machine. It reaches the
-    project itself (over its public HTTPS); the server knows nothing of it."""
+    project itself (over its public HTTPS); the server knows nothing of it. Its environment is
+    environment/env.remote (with PROJECT_NAME and PROJECT_DOMAIN of env.base): nothing of env.prod."""
     enabled: bool = False
     # Its main package, relative to go_backend/.
     main: str = ''
-    # The variables of env.base/env.prod it gets: names, or prefixes ending in "_" ("WORKER_");
-    # PROJECT_NAME and PROJECT_DOMAIN always. Never the rest: the server's secrets stay there.
-    env: tuple[str, ...] = ()
+    # What people see: the name of its macOS app bundle (the background item in the notification and
+    # in Login Items) and of the systemd unit's Description; '' is the project's name.
+    title: str = ''
+    # An image of the project (SVG or PNG, project-relative) for the bundle's icon on macOS.
+    icon: str = ''
 
 
 # Names the generated compose files already use for their own services
@@ -561,7 +566,10 @@ def _parse_remote(data: dict) -> RemoteConfig:
     section = _section(data, 'remote')
     if section is None:
         return RemoteConfig()
-    unknown = set(section) - {'main', 'env', 'enabled', 'environments'}
+    if 'env' in section:
+        raise DeployConfigError('deploy.json field "remote.env" is gone: the program gets environment/env.remote '
+                                '(move its variables there from env.prod)')
+    unknown = set(section) - {'main', 'title', 'icon', 'enabled', 'environments'}
     if unknown:
         raise DeployConfigError(f'deploy.json field "remote" has unknown keys: {", ".join(sorted(unknown))}')
     main = section.get('main')
@@ -569,10 +577,15 @@ def _parse_remote(data: dict) -> RemoteConfig:
         raise DeployConfigError(
             f'deploy.json field "remote.main" must be a package path inside go_backend/ like "./cmd/worker", got: {main!r}'
         )
-    env = section.get('env', [])
-    if not isinstance(env, list) or not all(isinstance(e, str) and _ENV_NAME_RE.match(e) for e in env):
-        raise DeployConfigError('deploy.json field "remote.env" must be a list of variable names or prefixes ending in "_"')
-    return RemoteConfig(enabled=True, main=main, env=tuple(env))
+    title = section.get('title', '')
+    if not isinstance(title, str) or (title and not _TITLE_RE.match(title)):
+        raise DeployConfigError('deploy.json field "remote.title" must be a name like "Grey CI Worker" (letters, digits, '
+                                f'spaces, . _ - ( ), at most 64), got: {title!r}')
+    icon = section.get('icon', '')
+    if (not isinstance(icon, str) or icon.startswith('/') or '..' in icon.split('/')
+            or (icon and not icon.lower().endswith(('.svg', '.png')))):
+        raise DeployConfigError(f'deploy.json field "remote.icon" must be a project-relative .svg or .png, got: {icon!r}')
+    return RemoteConfig(enabled=True, main=main, title=title, icon=icon)
 
 
 def _parse_spa(data: dict, backends: tuple[BackendName, ...]) -> SpaConfig:

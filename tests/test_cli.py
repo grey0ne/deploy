@@ -70,6 +70,18 @@ class EnvFileTest(unittest.TestCase):
             with self.assertRaisesRegex(EnvFileError, 'env.prod is required for prod commands'):
                 env_files.read_environment('prod', {})
 
+    def test_remote_environment(self) -> None:
+        # pc deployremote: env.base + env.remote, never env.prod nor the deploy credentials
+        base = write('PROJECT_NAME=demo\n')
+        remote = write('WORKER_TOKEN=t\n')
+        with mock.patch.multiple(env_files, BASE_ENV_FILE=base, REMOTE_ENV_FILE=remote, PROD_ENV_FILE=write('SECRET=s\n'),
+                                 LOCAL_ENV_FILE='/nonexistent/.env', DEPLOY_ENV_FILE=write('DO_TOKEN=d\n')):
+            self.assertEqual(env_files.read_environment('remote', {}), {'PROJECT_NAME': 'demo', 'WORKER_TOKEN': 't'})
+        with mock.patch.multiple(env_files, BASE_ENV_FILE=base, REMOTE_ENV_FILE='/nonexistent/env.remote',
+                                 LOCAL_ENV_FILE='/nonexistent/.env'):
+            with self.assertRaisesRegex(EnvFileError, 'env.remote is required for remote commands'):
+                env_files.read_environment('remote', {})
+
     def test_deploy_credentials(self) -> None:
         deploy = write('REGISTRY_PASSWORD=token\nSENTRY_RELEASE_TOKEN=sentry\n')
         base = write('PROJECT_NAME=demo\n')

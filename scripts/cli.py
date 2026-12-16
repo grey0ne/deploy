@@ -2,7 +2,7 @@
 
 A command declares:
 - ``env``: which env files are loaded (``dev``: env.base + env.dev, ``prod``: env.base +
-  env.prod, ``None``: none) — production commands never see dev settings and vice versa;
+  env.prod, ``remote``: env.base + env.remote, ``None``: none) — production commands never see dev settings and vice versa;
 - ``compose``: whether it uses the dev compose files, which are then regenerated first (only
   dev commands do; deploying production does not touch them);
 - ``requires``: a component that must be enabled in deploy.json.
@@ -139,9 +139,9 @@ COMMANDS: tuple[Command, ...] = (
             'environment/version is bumped and committed first, --no-bump deploys it as it is and commits nothing (greyci)',
             'scripts.deploy_production:deploy_production', group='Production', env='prod'),
     command('deployremote', 'Install the program of deploy.json "remote" (e.g. a CI worker) on the machine REMOTE_MACHINE '
-            'of env.prod ("local" or user@host; launchd or systemd --user, in REMOTE_DIR, default ~/grey/<project>) with '
-            'only the variables remote.env names; the server is not touched',
-            'scripts.deploy_remote:deploy_remote', group='Production', env='prod', takes_args=False),
+            'of env.remote ("local" or user@host; launchd or systemd --user, in REMOTE_DIR, default ~/grey/<project>) with '
+            'env.remote as its environment (nothing of env.prod); the server is not touched',
+            'scripts.deploy_remote:deploy_remote', group='Production', env='remote', takes_args=False),
     command('removeprod', 'Remove the project runtime from the server (stack, proxy sites, env files, images); '
             'keeps the database, S3 and backend_data: pc removeprod [--yes]',
             'scripts.remove_production:remove_production', group='Production', env='prod'),

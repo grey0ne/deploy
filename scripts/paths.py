@@ -22,6 +22,9 @@ INFRA_SCRIPTS_DIR = os.path.join(PROJECT_DIR, 'infrascripts')
 BASE_ENV_FILE = os.path.join(ENV_DIR, 'env.base')
 PROD_ENV_FILE = os.path.join(ENV_DIR, 'env.prod')
 DEV_ENV_FILE = os.path.join(ENV_DIR, 'env.dev')
+# The environment of the program of deploy.json "remote" (pc deployremote): all of it goes to its
+# machine, nothing of env.prod does.
+REMOTE_ENV_FILE = os.path.join(ENV_DIR, 'env.remote')
 # Optional local overrides, applied last in both environments.
 LOCAL_ENV_FILE = os.path.join(PROJECT_DIR, '.env')
 # Credentials of the deploy machine, shared by every project (registry, Sentry release token,

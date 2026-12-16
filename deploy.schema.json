@@ -169,8 +169,8 @@
           "description": "Mount the certificate of PROJECT_DOMAIN at /certs: the dev balancer files (TLS_CERT_FILE, TLS_KEY_FILE) or the Let's Encrypt cache of the production proxy (TLS_ACME_CACHE_DIR, TLS_DOMAIN)"
         },
         "transport": {
-          "enum": ["http", "node", "remote"],
-          "description": "How the balancer reaches the HTTP server: http (an upstream on the port, default), node (the service connects to the balancer itself: go_utils nodex, NODE_URL; proxy/NODES.md) or remote (a node on a machine outside the server, deployed by pc deployremote)"
+          "enum": ["http", "node"],
+          "description": "How the balancer reaches the HTTP server: http (an upstream on the port, default) or node (the service connects to the balancer itself: go_utils nodex, NODE_URL; proxy/NODES.md)"
         },
         "environments": {
           "type": "array",
@@ -405,6 +405,35 @@
         }
       },
       "description": "The project's OAuth client at Grey ID (https://id.grey.one), created by `pc greyidclient` (also run by initinfra)"
+    },
+    "remote": {
+      "type": "object",
+      "description": "A program of the project run on a machine outside the server (e.g. a CI worker), installed by `pc deployremote` with environment/env.remote as its environment (README: Remote programs)",
+      "required": ["main"],
+      "additionalProperties": false,
+      "properties": {
+        "main": {
+          "type": "string",
+          "description": "Its main package inside go_backend/, e.g. \"./cmd/worker\""
+        },
+        "title": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9]([A-Za-z0-9 ._()-]{0,62}[A-Za-z0-9)])?$",
+          "description": "The name people see: on macOS its app bundle <title>.app (the background item in the notification and in Login Items), on Linux the unit's Description; default the project's name"
+        },
+        "icon": {
+          "type": "string",
+          "pattern": "^[^/].*\\.(svg|png|SVG|PNG)$",
+          "description": "A project-relative SVG or PNG: the icon of the app bundle on macOS (made on the machine with sips and iconutil)"
+        },
+        "enabled": {"type": "boolean"},
+        "environments": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {"enum": ["dev", "prod"]}
+        }
+      }
     },
     "containers": {
       "type": "object",

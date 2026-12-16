@@ -49,6 +49,7 @@ git submodule sync deploy
 | `environment/env.base` | Shared project settings: `PROJECT_NAME`, `PROJECT_DOMAIN`; `REGISTRY_HOSTNAME` (`ghcr.io`) and `REGISTRY_NAMESPACE` (`grey0ne`) only to override the defaults |
 | `environment/env.dev` | Development secrets and overrides; created by the first dev command when missing (a copy of `env.dev.example`, else defaults from `env.base` and `deploy.json`) |
 | `environment/env.prod` | Production secrets of the project — copied to the server as the containers' environment |
+| `environment/env.remote` | Only with deploy.json `remote`: the environment of the program `pc deployremote` installs on a machine outside the server (below); env.prod never reaches it |
 | `environment/version` | Release version, bumped and committed by `deployprod`; `deployprod --no-bump` deploys it as it is and commits nothing (greyci: the change's author bumps it) |
 | `~/environment/env.deploy` | Deploy credentials of this machine, shared by all projects (below); not part of the project |
 
@@ -585,7 +586,7 @@ FastAPI (`"stack": "fastapi"`):
 ## Development of this repo
 
 `dc` is a Python script (`scripts/cli.py`): each command is a `Command` entry with its handler,
-environment (`dev` / `prod`), whether it needs the dev compose files and a required component.
+environment (`dev` / `prod` / `remote`), whether it needs the dev compose files and a required component.
 Tests: `python3.15 -m unittest discover deploy/tests` from a project root.
 
 ## Remote programs
@@ -594,27 +595,37 @@ A project may have a program that runs outside the server — the worker of a CI
 declared in deploy.json:
 
 ```json
-"remote": {"main": "./cmd/worker", "env": ["WORKER_", "DEPLOY_TIMEOUT"]}
+"remote": {"main": "./cmd/worker", "title": "Grey CI Worker", "icon": "go_backend/cmd/worker/icon.svg"}
 ```
 
-`main` is its package inside `go_backend/`; `env` names the variables of env.base/env.prod it gets
-(a name, or a prefix ending in `_`), plus `PROJECT_NAME`, `PROJECT_DOMAIN` and `PROJECT_VERSION`:
-nothing else leaves env.prod, so the server's secrets (`DATABASE_*`, `SECRET_KEY`, …) never reach
-the machine. The program reaches the project by itself over its public HTTPS (e.g. a duplex HTTP/2
+`main` is its package inside `go_backend/`; `title` (default the project's name) and `icon` (a
+project-relative SVG or PNG, optional) are what people see of it on macOS: launchd starts it through
+an app bundle `<title>.app` in `REMOTE_DIR` whose executable is named `title` too, because macOS
+names a background item after its executable (the "can run in the background" notification) and
+its bundle (System Settings → Login Items) — a plain `/bin/sh -c …` shows up as "sh". On Linux
+`title` is the systemd unit's Description. The program has its own env file,
+`environment/env.remote` (not committed; `env.remote.example` next to it): `pc deployremote` loads
+env.base + env.remote and never env.prod, so the server's secrets (`DATABASE_*`, `SECRET_KEY`, …)
+never reach the machine. Every variable of env.remote but `REMOTE_MACHINE` and `REMOTE_DIR` becomes
+the program's environment, with `PROJECT_NAME`, `PROJECT_DOMAIN` of env.base and `PROJECT_VERSION`;
+a value both parts need (e.g. `SENTRY_DSN`) is written in both files. The program reaches the project by itself over its public HTTPS (e.g. a duplex HTTP/2
 request through the balancer, which passes long streams); the project itself is deployed as usual
 by `pc deployprod`.
 
 `pc deployremote` installs it and touches nothing on the server (no stack, proxy file or DNS):
 
-1. gofmt; the machine: `REMOTE_MACHINE` in env.prod — `local` or `user@host` (ssh) —, its directory
+1. gofmt; the machine: `REMOTE_MACHINE` in env.remote — `local` or `user@host` (ssh) —, its directory
    `REMOTE_DIR` (default `~/grey/<project>`) and its platform (`uname -sm`: macOS or Linux, arm64 or
    x86_64);
 2. the binary built here for the machine (`CGO_ENABLED=0`), copied as `app` with `env.sh` (the
    variables above as `export NAME='value'`, mode 0600; the version of environment/version, not
    bumped);
-3. the restart under the machine's supervisor — a launchd agent `one.grey.<project>` on macOS
-   (`~/Library/LaunchAgents`), a systemd user unit on Linux (`loginctl enable-linger` so it runs
+3. on macOS the app bundle `<title>.app`: its `Info.plist` (a background app, `LSUIElement`), the
+   launcher `Contents/MacOS/<title>` (`cd REMOTE_DIR && . ./env.sh && exec ./app`), the icon made there
+   (`sips`, `iconutil`), an ad hoc signature; the bundle of another title is removed;
+4. the restart under the machine's supervisor — a launchd agent `one.grey.<project>` on macOS
+   (`~/Library/LaunchAgents`, `ProgramArguments`: the bundle's launcher, `AssociatedBundleIdentifiers`), a systemd user unit on Linux (`loginctl enable-linger` so it runs
    without a login) — `/bin/sh -c '. ./env.sh && exec ./app'`, output in `logs/app.log`;
-4. the service must still run 5 s later (else the end of its log is shown).
+5. the service must still run 5 s later (else the end of its log is shown).
 
 The machine needs no port open: the program only dials out.
