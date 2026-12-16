@@ -49,7 +49,7 @@ git submodule sync deploy
 | `environment/env.base` | Shared project settings: `PROJECT_NAME`, `PROJECT_DOMAIN`; `REGISTRY_HOSTNAME` (`ghcr.io`) and `REGISTRY_NAMESPACE` (`grey0ne`) only to override the defaults |
 | `environment/env.dev` | Development secrets and overrides; created by the first dev command when missing (a copy of `env.dev.example`, else defaults from `env.base` and `deploy.json`) |
 | `environment/env.prod` | Production secrets of the project — copied to the server as the containers' environment |
-| `environment/version` | Release version, bumped by `deployprod` |
+| `environment/version` | Release version, bumped and committed by `deployprod`; `deployprod --no-bump` deploys it as it is and commits nothing (greyci: the change's author bumps it) |
 | `~/environment/env.deploy` | Deploy credentials of this machine, shared by all projects (below); not part of the project |
 
 ### Deploy credentials

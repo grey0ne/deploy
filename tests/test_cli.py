@@ -181,7 +181,7 @@ class ExecuteTest(unittest.TestCase):
         load, generate, handler = self.run_command('deployprod', [])
         load.assert_called_once_with('prod')
         generate.assert_not_called()
-        handler.assert_called_once_with()
+        handler.assert_called_once_with([])
 
     def test_dev_command_generates_compose_and_gets_args(self) -> None:
         load, generate, handler = self.run_command('migrate', ['--fake'])

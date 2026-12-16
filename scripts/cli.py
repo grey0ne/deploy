@@ -135,8 +135,9 @@ COMMANDS: tuple[Command, ...] = (
     command('s3createdevbucket', 'Create the dev S3 bucket', f'{OPS}:create_s3_dev_bucket', group='Data',
             takes_args=False),
     # Production
-    command('deployprod deploy', 'Build, push and deploy the production stack (migrations, proxy config)',
-            'scripts.deploy_production:deploy_production', group='Production', env='prod', takes_args=False),
+    command('deployprod deploy', 'Build, push and deploy the production stack (migrations, proxy config); the version of '
+            'environment/version is bumped and committed first, --no-bump deploys it as it is and commits nothing (greyci)',
+            'scripts.deploy_production:deploy_production', group='Production', env='prod'),
     command('deployremote', 'Deploy a project with go.transport "remote": the Go backend built for and run on the machine '
             'NODE_MACHINE of env.prod ("local" or user@host; launchd or systemd --user, in NODE_DIR, default ~/grey/<project>), '
             'connected to the balancer over https://PROJECT_DOMAIN/_grey/node; the server gets only the proxy file and DNS',

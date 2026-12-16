@@ -18,13 +18,13 @@ from scripts.go_format import check_go_format
 from scripts.registry_cleanup import clean_registry
 from scripts.helpers import remote_command_output, run_command, run_remote_commands
 from scripts.paths import GO_DIR
-from scripts.errors import EnvConfigError
+from scripts.errors import EnvConfigError, UsageError
 from scripts.printing import print_status
 from scripts.constants import (
     PROJECT_DIR, project_env, get_docker_image_prefix, check_registry_config, COMPOSE_DIR, BASE_ENV_FILE, PROD_ENV_FILE,
 )
 from scripts.deploy_config import DeployConfig, get_deploy_config
-from scripts.release import release_version, update_version
+from scripts.release import keep_version, release_version, update_version
 from scripts.docker_compose import render_production_compose_file
 from scripts.bus import ensure_token as ensure_bus_token, project_bus_section
 from scripts.proxy.configuration import config_file_name, ports_section, prod_sites, render_sites
@@ -169,7 +169,25 @@ def copy_container_files(config: DeployConfig) -> None:
             run_remote_commands(container_files_commands(staged, target), check=True)
 
 
-def deploy_production():
+DEPLOY_USAGE = 'pc deployprod [--no-bump]'
+
+
+def parse_deploy_args(args: list[str] | None) -> bool:
+    """Whether to bump the version: by default the last number of environment/version is raised and
+    committed; --no-bump deploys the version as it is and commits nothing (greyci: the author of the
+    change bumped it, and a build's checkout is thrown away)."""
+    args = list(args or [])
+    bump = True
+    for arg in args:
+        if arg == '--no-bump':
+            bump = False
+        else:
+            raise UsageError(f'unknown argument {arg!r}: {DEPLOY_USAGE}')
+    return bump
+
+
+def deploy_production(args: list[str] | None = None):
+    bump = parse_deploy_args(args)
     check_registry_config()
     config = get_deploy_config()
     if config.go_remote:
@@ -190,7 +208,7 @@ def deploy_production():
     login_registry()
     proxy_plan = plan_proxy_image()
     hostmetrics_plan = hostmetrics.plan_image()
-    new_version = update_version()
+    new_version = update_version() if bump else keep_version()
 
     build_images(proxy_plan)
     hostmetrics.build_image(hostmetrics_plan)
@@ -198,7 +216,7 @@ def deploy_production():
     hostmetrics.push_image(hostmetrics_plan)
 
     # Release version after build to avoid debug releases
-    release_version(new_version)
+    release_version(new_version, commit=bump)
 
     collect_static()
     images = {

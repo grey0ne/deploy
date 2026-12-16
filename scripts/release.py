@@ -47,6 +47,14 @@ def save_version(version: str):
 def commit_version(version: str):
     run_command(f'git add environment/version && git commit environment/version -m "Version {version}"')
 
+def keep_version():
+    """The version of environment/version as it is (deployprod --no-bump: the change's author bumped
+    and committed it), written into the env files like a new one."""
+    version = read_version()
+    save_version(version)
+    print_status(f'Version of {project_env.project_name} kept at {version}')
+    return version
+
 def update_version():
     current_version = read_version()
     next_version = increment_version(current_version)
@@ -54,7 +62,8 @@ def update_version():
     print_status(f'Version of {project_env.project_name} updated to {next_version}')
     return next_version
 
-def release_version(version: str):
-    commit_version(version)
+def release_version(version: str, commit: bool = True):
+    if commit:
+        commit_version(version)
     print_status(f'Releasing version {version} of {project_env.project_name}')
     sentry_release(version)
