@@ -170,7 +170,7 @@ class DeployTest(unittest.TestCase):
                 mock.patch.object(deploy_remote, 'ensure_secret_key'),
                 mock.patch.object(deploy_remote, 'read_version', return_value='1.2.3'),
                 mock.patch.object(deploy_remote, 'ensure_remote_balancer', side_effect=lambda: order.append('balancer')),
-                mock.patch.object(deploy_remote, 'ensure_dns', side_effect=lambda: order.append('dns')),
+                mock.patch.object(deploy_remote, 'check_dns', side_effect=lambda: order.append('dns')),
                 mock.patch.object(deploy_production, 'update_prod_proxy', side_effect=lambda: order.append('proxy')),
                 mock.patch.object(deploy_remote, 'build_binary', side_effect=build),
                 mock.patch.object(deploy_remote, 'wait_healthy'),
@@ -196,29 +196,48 @@ class DeployTest(unittest.TestCase):
             self.assertEqual(len(restarted), 1)
 
 
-class EnsureDNSTest(unittest.TestCase):
-    def run_dns(self, ensured: bool, public: str | None) -> mock.Mock:
+class CheckDNSTest(unittest.TestCase):
+    def check(self, public: str | None, zone: str | None) -> None:
         from scripts import do_utils, server
-        ensure = mock.Mock(return_value=ensured)
-        lookup = mock.Mock(return_value=public)
-        with mock.patch.object(server, 'public_address', lookup), \
-                mock.patch.object(do_utils, 'get_existing_droplet', return_value=object()), \
-                mock.patch.object(do_utils, 'get_public_address', return_value='203.0.113.7'), \
-                mock.patch.object(do_utils, 'ensure_a_record', ensure):
-            deploy_remote.ensure_dns()
-        return lookup
+        with mock.patch.object(server, 'public_address', return_value=public), \
+                mock.patch.object(server, 'zone_address', return_value=zone), \
+                mock.patch.object(do_utils, 'ensure_a_record') as ensure:
+            try:
+                deploy_remote.check_dns()
+            finally:
+                ensure.assert_not_called()  # never creates: initinfra does
 
-    def test_record_ensured_without_a_lookup(self) -> None:
-        # Like initinfra: the zone through the API, no DNS lookup to cache "no such host".
-        self.run_dns(True, None).assert_not_called()
+    def test_public_record(self) -> None:
+        self.check('203.0.113.7', None)
 
-    def test_other_provider_pointing_there(self) -> None:
-        self.run_dns(False, '203.0.113.7')
+    def test_new_record_in_the_zone(self) -> None:
+        self.check(None, '203.0.113.7')
 
-    def test_other_provider_pointing_elsewhere(self) -> None:
+    def test_missing_points_to_initinfra(self) -> None:
         from scripts.errors import EnvConfigError
-        with self.assertRaises(EnvConfigError):
-            self.run_dns(False, '198.51.100.1')
+        with self.assertRaisesRegex(EnvConfigError, 'pc initinfra'):
+            self.check(None, None)
+
+
+class WaitHealthyTest(unittest.TestCase):
+    def test_waits_for_200(self) -> None:
+        import http.server
+        import threading
+        codes = iter([503, 200])
+
+        class Health(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                self.send_response(next(codes))
+                self.end_headers()
+
+            def log_message(self, *args) -> None:
+                pass
+        httpd = http.server.HTTPServer(('127.0.0.1', 0), Health)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        self.addCleanup(httpd.server_close)
+        self.addCleanup(httpd.shutdown)
+        with mock.patch.object(deploy_remote, 'HEALTH_POLL', 0.01, create=True), mock.patch('time.sleep'):
+            deploy_remote.wait_healthy(f'http://127.0.0.1:{httpd.server_port}/health', timeout=5)
 
 if __name__ == '__main__':
     unittest.main()

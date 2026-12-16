@@ -65,27 +65,33 @@ def choose_droplet(
     domain_address: str | None,
     ask: Ask = input,
     say: Callable[[str], None] = print,
+    allow_new: bool = True,
 ) -> Choice:
+    """allow_new False: only an existing droplet (a remote project: the balancer's server)."""
     droplets = sorted(droplets, key=lambda d: d['name'])
+    if not allow_new and not droplets:
+        raise SystemExit('No droplet in the account: the balancer\'s server comes first')
     default = default_index(droplets, preferred_name, domain_address)
-    new_option = len(droplets) + 1
-    say('Droplet to deploy to:')
+    new_option = len(droplets) + 1 if allow_new else 0
+    last = new_option or len(droplets)
+    say('Droplet to deploy to:' if allow_new else 'Droplet of the balancer (the project runs elsewhere and connects to it):')
     for number, droplet in enumerate(droplets, start=1):
         marker = '*' if default == number - 1 else ' '
         say(f' {marker}{number}. {describe(droplet, domain_address)}')
-    say(f'  {new_option}. New droplet from the template: {template.name}  {template.size}  '
-        f'{template.region}  {template.image}')
+    if allow_new:
+        say(f'  {new_option}. New droplet from the template: {template.name}  {template.size}  '
+            f'{template.region}  {template.image}')
     hint = f' [{default + 1}]' if default is not None else ''
     while True:
-        answer = _ask(ask, f'Choose 1-{new_option}{hint}: ')
+        answer = _ask(ask, f'Choose 1-{last}{hint}: ')
         if not answer and default is not None:
             return Choice(droplets[default], droplets[default]['name'])
         if answer.isdigit() and 1 <= int(answer) <= len(droplets):
             droplet = droplets[int(answer) - 1]
             return Choice(droplet, droplet['name'])
-        if answer == str(new_option):
+        if allow_new and answer == str(new_option):
             return _new_droplet(droplets, template, ask, say)
-        say(f'Enter a number from 1 to {new_option}')
+        say(f'Enter a number from 1 to {last}')
 
 
 def _new_droplet(droplets: Sequence[Droplet], template: NewDroplet, ask: Ask, say: Callable[[str], None]) -> Choice:

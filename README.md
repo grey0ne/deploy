@@ -591,16 +591,21 @@ Tests: `python3.15 -m unittest discover deploy/tests` from a project root.
 ## Remote projects
 
 A project with `"go": {"transport": "remote"}` runs its Go backend outside the server: on this
-computer or on another machine, as a node of the balancer over its public HTTPS listener. `pc
-deployremote` (instead of `deployprod`):
+computer or on another machine, as a node of the balancer over its public HTTPS listener.
+
+`pc initinfra` first, once, interactive and apart from the deploys as for every project: it asks for
+the balancer's droplet among the existing ones (no new droplet is offered), points `PROJECT_DOMAIN`
+at it, writes `DO_DROPLET_NAME`, and sets up the project's Spaces and Grey ID client; no database,
+infrascripts or server settings (the project brings its own database, `DATABASE_*` of env.prod).
+
+`pc deployremote` (instead of `deployprod`) creates no infrastructure:
 
 1. checks: only the Go backend, gofmt; `BUS_TOKEN` and `SECRET_KEY` in env.prod;
 2. the machine: `NODE_MACHINE` in env.prod — `local` or `user@host` (ssh) —, its directory
    `NODE_DIR` (default `~/grey/<project>`) and its platform (`uname -sm`: macOS or Linux, arm64 or
    x86_64);
-3. the DNS record of `PROJECT_DOMAIN` first, as `initinfra` makes it (at the droplet
-   `DO_DROPLET_NAME`, through the DigitalOcean API; a domain of another provider must already point
-   there), then the balancer at a version with remote nodes (rolled out like `deployprod` does it),
+3. `PROJECT_DOMAIN` checked first (in public DNS or, just created, in its DigitalOcean zone; none:
+   run `pc initinfra`), then the balancer at a version with remote nodes (rolled out like `deployprod` does it),
    the project's proxy file (routes `node: PROJECT_NAME`, its client with `remote_nodes: true`);
 4. the binary built here for the machine (`CGO_ENABLED=0`), copied with `env.sh` (env.base and
    env.prod as `export NAME='value'`, mode 0600; `NODE_URL`, `PROJECT_VERSION` of

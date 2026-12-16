@@ -27,6 +27,12 @@ def _resolve(domain: str) -> str | None:
     return public_address(domain)
 
 
+def _remote() -> bool:
+    """deploy.json go.transport "remote": the project runs on a machine of its own (pc deployremote)."""
+    from scripts.deploy_config import get_deploy_config
+    return get_deploy_config().go_remote
+
+
 def init_do_infra():
     REQUIRED_VARS: dict[str, str | None] = {
         'DO_TOKEN': project_env.do_token,
@@ -39,6 +45,9 @@ def init_do_infra():
             where = DEPLOY_ENV_FILE if var_name == 'DO_TOKEN' else 'environment/env.prod'
             print(f"{var_name} is not set (expected in {where})")
             return
+    # A remote project (pc deployremote) needs only the domain at the balancer's server, its Spaces
+    # and its Grey ID client: no droplet of its own, database, infrascripts or server settings.
+    remote = _remote()
     # Asked before anything is created: an existing droplet or a new one from the template
     choice = choose_droplet(
         list_droplets(),
@@ -50,11 +59,20 @@ def init_do_infra():
         ),
         preferred_name=project_env.do_droplet_name,
         domain_address=_resolve(project_env.project_domain),
+        allow_new=not remote,
     )
     if choice.droplet is None and not project_env.do_ssh_fingerprint:
         print("DO_KEY_FINGERPRINT is not set: a new droplet needs the SSH key to log in")
         return
     save_env_option('DO_DROPLET_NAME', choice.name, create=True)
+    if remote:
+        address = get_public_address(choice.droplet) if choice.droplet else None
+        if address is None:
+            raise DOException(f"Droplet {choice.name} doesn't have a public address, aborting")
+        print(f"DNS record for the balancer's droplet {choice.name} with IP {address}")
+        ensure_a_record(project_env.project_domain, address)
+        _ensure_project_services()
+        return
     project_data = get_or_create_project(project_env.project_name, project_env.project_description)
     print(f"Using DO project {project_env.project_name} with id {project_data['id']}")
     droplet_data = choice.droplet or get_or_create_droplet(choice.name, project_data["id"])
@@ -94,6 +112,10 @@ def init_do_infra():
     except ServerLogsError as e:
         print(f"Log rotation not set up: {e}")
         print("After fixing it run `pc logrotation`")
+    _ensure_project_services()
+
+
+def _ensure_project_services() -> None:
     # Spaces buckets of the S3_*_BUCKET variables and the project's key (when env.prod has none)
     try:
         ensure_project_spaces(report=print)

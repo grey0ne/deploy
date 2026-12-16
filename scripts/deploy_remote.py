@@ -24,6 +24,7 @@ import plistlib
 import shlex
 import subprocess
 import tempfile
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -233,21 +234,14 @@ def ensure_remote_balancer() -> None:
         raise EnvConfigError(f'the balancer runs {deployed or "no proxy"}: remote nodes need proxy {minimum}+')
 
 
-def ensure_dns() -> None:
-    """PROJECT_DOMAIN points at the balancer's server, the droplet DO_DROPLET_NAME — as initinfra does
-    it: the record checked and created in the zone through the DigitalOcean API (ensure_a_record), never
-    looked up in DNS first. A domain of another DNS provider must already point there. The deploy
-    then reaches the server by the domain (scripts/server.py: a record too new to resolve yet is
-    found in the zone)."""
-    from scripts.do_utils import ensure_a_record, get_existing_droplet, get_public_address
-    from scripts.server import public_address
+def check_dns() -> None:
+    """PROJECT_DOMAIN has an address — in public DNS or, created a moment ago, in its DigitalOcean
+    zone. Only checked: the record is initinfra's, as for every project (deployremote creates no
+    infrastructure); the deploy reaches the server by the domain (scripts/server.py)."""
+    from scripts.server import public_address, zone_address
     domain = project_env.project_domain
-    droplet = get_existing_droplet(project_env.do_droplet_name)
-    server = get_public_address(droplet) if droplet else None
-    if server is None:
-        raise EnvConfigError(f'the droplet {project_env.do_droplet_name} (DO_DROPLET_NAME) of the balancer was not found')
-    if not ensure_a_record(domain, server) and public_address(domain) != server:
-        raise EnvConfigError(f'{domain} does not point at the balancer ({server})')
+    if public_address(domain) is None and zone_address(domain) is None:
+        raise EnvConfigError(f'{domain} has no DNS record: run pc initinfra first (it points the domain at the balancer)')
 
 
 def build_binary(goos: str, goarch: str, main: str, out: str) -> None:
@@ -292,7 +286,7 @@ def deploy_remote() -> None:
     label = service_label(project)
     print_status(f'Deploying {project} {version} to {machine.name}: {directory}')
 
-    ensure_dns()  # first: the server is reached by PROJECT_DOMAIN (scripts/server.py)
+    check_dns()  # first: the server is reached by PROJECT_DOMAIN (scripts/server.py)
     ensure_remote_balancer()
     update_prod_proxy()  # the client with remote_nodes before the node connects
 
