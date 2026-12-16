@@ -234,9 +234,15 @@ def ensure_remote_balancer() -> None:
         raise EnvConfigError(f'the balancer runs {deployed or "no proxy"}: remote nodes need proxy {minimum}+')
 
 
-def ensure_dns() -> None:
+DNS_WAIT = 180  # seconds for a new record to reach public DNS
+DNS_POLL = 5
+
+
+def ensure_dns(wait: float = DNS_WAIT, poll: float = DNS_POLL) -> None:
     """PROJECT_DOMAIN points at the balancer: kept when it resolves, else created at the address
-    of the droplet DO_DROPLET_NAME (DigitalOcean DNS)."""
+    of the droplet DO_DROPLET_NAME (DigitalOcean DNS) and waited for in public DNS — the deploy
+    reaches the server by that name (ssh, the https checks), so it runs before anything else
+    touches the server."""
     from scripts.server import public_address
     domain = project_env.project_domain
     address = public_address(domain)
@@ -251,6 +257,12 @@ def ensure_dns() -> None:
                              'was not found: point the domain at the balancer\'s server')
     if not ensure_a_record(domain, server):
         raise EnvConfigError(f'{domain} has no A record pointing at the balancer ({server})')
+    print_status(f'DNS: {domain} -> {server} created, waiting for public DNS')
+    deadline = time.monotonic() + wait
+    while public_address(domain) != server:
+        if time.monotonic() >= deadline:
+            raise EnvConfigError(f'{domain} -> {server} is not in public DNS after {wait:.0f} s: run the deploy again later')
+        time.sleep(poll)
 
 
 def build_binary(goos: str, goarch: str, main: str, out: str) -> None:
@@ -295,8 +307,8 @@ def deploy_remote() -> None:
     label = service_label(project)
     print_status(f'Deploying {project} {version} to {machine.name}: {directory}')
 
+    ensure_dns()  # first: the server is reached by PROJECT_DOMAIN (scripts/server.py)
     ensure_remote_balancer()
-    ensure_dns()
     update_prod_proxy()  # the client with remote_nodes before the node connects
 
     q = shlex.quote(directory)

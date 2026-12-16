@@ -3,6 +3,7 @@ server, a node of the balancer over its public HTTPS listener (proxy 0.9.0 remot
 
 Run from the project root: python3.15 -m unittest discover deploy/tests
 """
+import itertools
 import os
 import plistlib
 import subprocess
@@ -159,6 +160,7 @@ class DeployTest(unittest.TestCase):
                     script = script.split('mkdir -p "$HOME')[0]  # moves only, no supervisor
                 return real_run(self, script, capture)
 
+            order: list[str] = []
             patches = [
                 mock.patch.object(deploy_remote, 'BASE_ENV_FILE', base),
                 mock.patch.object(deploy_remote, 'PROD_ENV_FILE', prod),
@@ -168,9 +170,9 @@ class DeployTest(unittest.TestCase):
                 mock.patch.object(deploy_remote, 'ensure_bus_token'),
                 mock.patch.object(deploy_remote, 'ensure_secret_key'),
                 mock.patch.object(deploy_remote, 'read_version', return_value='1.2.3'),
-                mock.patch.object(deploy_remote, 'ensure_remote_balancer'),
-                mock.patch.object(deploy_remote, 'ensure_dns'),
-                mock.patch.object(deploy_production, 'update_prod_proxy'),
+                mock.patch.object(deploy_remote, 'ensure_remote_balancer', side_effect=lambda: order.append('balancer')),
+                mock.patch.object(deploy_remote, 'ensure_dns', side_effect=lambda: order.append('dns')),
+                mock.patch.object(deploy_production, 'update_prod_proxy', side_effect=lambda: order.append('proxy')),
                 mock.patch.object(deploy_remote, 'build_binary', side_effect=build),
                 mock.patch.object(deploy_remote, 'wait_healthy'),
                 mock.patch.object(deploy_remote.Machine, 'run', run),
@@ -180,6 +182,8 @@ class DeployTest(unittest.TestCase):
             self.addCleanup(mock.patch.stopall)
             deploy_remote.deploy_remote()
 
+            # The domain first: the server is reached by it (a new remote project has no record yet).
+            self.assertEqual(order, ['dns', 'balancer', 'proxy'])
             self.assertEqual(len(built), 1)
             self.assertEqual(sorted(os.listdir(node)), ['.migrate', 'app', 'calls', 'env.sh', 'logs', 'service.new'])
             self.assertEqual(os.stat(os.path.join(node, 'env.sh')).st_mode & 0o777, 0o600)
@@ -191,6 +195,30 @@ class DeployTest(unittest.TestCase):
             with open(os.path.join(node, 'calls')) as f:
                 self.assertEqual(f.read(), 'migrate s p\n')  # app migrate with the environment
             self.assertEqual(len(restarted), 1)
+
+
+class EnsureDNSTest(unittest.TestCase):
+    def run_dns(self, answers, created: bool = True) -> mock.Mock:
+        from scripts import do_utils, server
+        ensure = mock.Mock(return_value=created)
+        with mock.patch.object(server, 'public_address', side_effect=answers), \
+                mock.patch.object(do_utils, 'get_existing_droplet', return_value=object()), \
+                mock.patch.object(do_utils, 'get_public_address', return_value='203.0.113.7'), \
+                mock.patch.object(do_utils, 'ensure_a_record', ensure):
+            deploy_remote.ensure_dns(wait=1, poll=0)
+        return ensure
+
+    def test_existing_record_kept(self) -> None:
+        self.run_dns(['198.51.100.1']).assert_not_called()
+
+    def test_created_and_waited_for(self) -> None:
+        ensure = self.run_dns([None, None, None, '203.0.113.7'])
+        ensure.assert_called_once()
+
+    def test_never_seen(self) -> None:
+        from scripts.errors import EnvConfigError
+        with self.assertRaises(EnvConfigError):
+            self.run_dns(itertools.repeat(None))
 
 
 if __name__ == '__main__':
