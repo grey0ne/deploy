@@ -1,5 +1,5 @@
-"""deploy.json go.transport "remote" and `pc deployremote`: the Go backend on a machine outside the
-server, a node of the balancer over its public HTTPS listener (proxy 0.9.0 remote nodes).
+"""deploy.json "remote" and `pc deployremote`: a program of the project (a CI worker) installed on
+a machine outside the server, with only the variables it is meant to have.
 
 Run from the project root: python3.15 -m unittest discover deploy/tests
 """
@@ -15,65 +15,46 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.environ.setdefault('PROJECT_NAME', 'demo')
 os.environ.setdefault('PROJECT_DOMAIN', 'demo.example.com')
 
-from scripts import bus, deploy_production, deploy_remote  # noqa: E402
+from scripts import deploy_remote  # noqa: E402
 from scripts.constants import project_env  # noqa: E402
 from scripts.deploy_config import (  # noqa: E402
-    ContainerConfig, DeployConfig, DeployConfigError, DjangoConfig, GoConfig, PortMapping, _parse_go,
+    DeployConfig, DeployConfigError, GoConfig, RemoteConfig, _parse_go, _parse_remote,
 )
 from scripts.errors import EnvConfigError  # noqa: E402
-from scripts.proxy import configuration  # noqa: E402
 
-REMOTE = DeployConfig(go=GoConfig(enabled=True, transport='remote', migrate_command='app migrate'), default_backend='go')
+REMOTE = DeployConfig(go=GoConfig(enabled=True, transport='node'), default_backend='go',
+                      remote=RemoteConfig(enabled=True, main='./cmd/worker', env=('WORKER_', 'DEPLOY_TIMEOUT')))
 
 
 class ConfigTest(unittest.TestCase):
     def test_parse(self) -> None:
-        self.assertEqual(_parse_go({'go': {'transport': 'remote'}}).transport, 'remote')
+        self.assertFalse(_parse_remote({}).enabled)
+        r = _parse_remote({'remote': {'main': './cmd/worker', 'env': ['WORKER_', 'X']}})
+        self.assertEqual((r.enabled, r.main, r.env), (True, './cmd/worker', ('WORKER_', 'X')))
+        for bad in ({'main': '../x'}, {}, {'main': './cmd/w', 'env': ['lower']}, {'main': './cmd/w', 'env': 'WORKER_'},
+                    {'main': './cmd/w', 'other': 1}):
+            with self.assertRaises(DeployConfigError, msg=bad):
+                _parse_remote({'remote': bad})
+
+    def test_no_remote_transport(self) -> None:
         with self.assertRaises(DeployConfigError):
-            _parse_go({'go': {'transport': 'remote', 'ports': [25]}})
+            _parse_go({'go': {'transport': 'remote'}})
 
-    def test_a_remote_backend_is_a_node(self) -> None:
-        self.assertTrue(REMOTE.go_node)
-        self.assertTrue(REMOTE.go_remote)
-        self.assertTrue(REMOTE.bus_client)
-        self.assertFalse(DeployConfig(go=GoConfig(enabled=True, transport='node')).go_remote)
-        # In dev and in the proxy file it is a node like any other.
-        self.assertEqual(configuration.app_routes(REMOTE)[0]['node'], project_env.project_name)
-
-    def test_the_client_allows_remote_nodes(self) -> None:
-        self.assertTrue(bus.bus_section('demo', 'x' * 40, remote_nodes=True)['clients'][0]['remote_nodes'])
-        self.assertNotIn('remote_nodes', bus.bus_section('demo', 'x' * 40)['clients'][0])
-        with mock.patch('scripts.deploy_config.get_deploy_config', return_value=REMOTE), \
-                mock.patch.object(bus, 'ensure_token', return_value='t' * 40):
-            self.assertTrue(bus.project_bus_section('env.prod')['clients'][0]['remote_nodes'])
-
-    def test_deployprod_refuses(self) -> None:
-        with mock.patch.object(deploy_production, 'check_registry_config'), \
-                mock.patch.object(deploy_production, 'get_deploy_config', return_value=REMOTE):
-            with self.assertRaisesRegex(EnvConfigError, 'deployremote'):
-                deploy_production.deploy_production()
-
-    def test_only_the_go_backend(self) -> None:
-        deploy_remote.check_remote_config(REMOTE)
-        for config in (
-            DeployConfig(go=GoConfig(enabled=True, transport='node')),
-            DeployConfig(go=REMOTE.go, django=DjangoConfig(enabled=True)),
-            DeployConfig(go=REMOTE.go, containers=(ContainerConfig(name='vm', image='x:1'),)),
-        ):
-            with self.assertRaises(EnvConfigError):
-                deploy_remote.check_remote_config(config)
-        self.assertEqual(PortMapping(1, 1).published, 1)  # (ports refused by the parser above)
+    def test_needs_the_section(self) -> None:
+        deploy_remote.check_remote_config(REMOTE.remote)
+        with self.assertRaisesRegex(EnvConfigError, '"remote"'):
+            deploy_remote.check_remote_config(RemoteConfig())
 
 
 class MachineTest(unittest.TestCase):
     def test_machine(self) -> None:
-        self.assertIsNone(deploy_remote.machine_from({'NODE_MACHINE': 'local'}).target)
-        self.assertEqual(deploy_remote.machine_from({'NODE_MACHINE': 'ci@build'}).target, 'ci@build')
+        self.assertIsNone(deploy_remote.machine_from({'REMOTE_MACHINE': 'local'}).target)
+        self.assertEqual(deploy_remote.machine_from({'REMOTE_MACHINE': 'ci@build'}).target, 'ci@build')
         with self.assertRaises(EnvConfigError):
             deploy_remote.machine_from({})
-        self.assertEqual(deploy_remote.node_dir({}), f'~/grey/{project_env.project_name}')
+        self.assertEqual(deploy_remote.remote_dir({}), f'~/grey/{project_env.project_name}')
         with self.assertRaises(EnvConfigError):
-            deploy_remote.node_dir({'NODE_DIR': '~/a b'})
+            deploy_remote.remote_dir({'REMOTE_DIR': '~/a b'})
 
     def test_platform(self) -> None:
         self.assertEqual(deploy_remote.go_platform('Darwin arm64'), ('darwin', 'arm64'))
@@ -83,20 +64,16 @@ class MachineTest(unittest.TestCase):
             with self.assertRaises(EnvConfigError):
                 deploy_remote.go_platform(bad)
 
-    def test_balancer_version(self) -> None:
-        self.assertTrue(deploy_remote.accepts_remote_nodes('ghcr.io/x/deploy-proxy:0.9.0'))
-        self.assertTrue(deploy_remote.accepts_remote_nodes('ghcr.io/x/deploy-proxy:0.10.1'))
-        self.assertFalse(deploy_remote.accepts_remote_nodes('ghcr.io/x/deploy-proxy:0.8.0'))
-        self.assertFalse(deploy_remote.accepts_remote_nodes('nginx:latest'))
-        self.assertFalse(deploy_remote.accepts_remote_nodes(None))
-
 
 class FilesTest(unittest.TestCase):
-    def test_environment(self) -> None:
-        env = deploy_remote.service_environment({'A': '1', 'NODE_MACHINE': 'local', 'NODE_DIR': '~/x'}, '0.1.2')
-        self.assertEqual(env['NODE_URL'], f'https://{project_env.project_domain}/_grey/node')
+    def test_environment_only_what_is_named(self) -> None:
+        values = {'PROJECT_NAME': 'demo', 'PROJECT_DOMAIN': 'd.example.com', 'WORKER_TOKEN': 't', 'WORKER_URL': 'u',
+                  'DEPLOY_TIMEOUT': '1h', 'DEPLOY_TIMEOUTX': 'no', 'DATABASE_PASSWORD': 'secret', 'SECRET_KEY': 'k',
+                  'REMOTE_MACHINE': 'local', 'REMOTE_DIR': '~/x', 'WORKER': 'no'}
+        env = deploy_remote.service_environment(values, REMOTE.remote.env, '0.1.2')
+        self.assertEqual(sorted(env), ['DEPLOY_TIMEOUT', 'PATH', 'PROJECT_DOMAIN', 'PROJECT_NAME', 'PROJECT_VERSION',
+                                       'WORKER_TOKEN', 'WORKER_URL'])
         self.assertEqual(env['PROJECT_VERSION'], '0.1.2')
-        self.assertNotIn('NODE_MACHINE', env)
         self.assertIn('/usr/bin', env['PATH'])
 
     def test_env_script_keeps_values_literal(self) -> None:
@@ -124,120 +101,83 @@ class FilesTest(unittest.TestCase):
         self.assertIn('Restart=always', unit)
         self.assertIn('TimeoutStopSec=30', unit)
 
-    def test_restart(self) -> None:
+    def test_restart_and_status(self) -> None:
         mac = deploy_remote.restart_script('darwin', 'one.grey.demo', '/d', '/d/service.new')
         self.assertIn('launchctl bootout "gui/$(id -u)/one.grey.demo"', mac)
         self.assertIn('launchctl bootstrap', mac)
         linux = deploy_remote.restart_script('linux', 'one.grey.demo', '/d', '/d/service.new')
         self.assertIn('systemctl --user restart one.grey.demo.service', linux)
+        self.assertIn('launchctl print', deploy_remote.status_script('darwin', 'one.grey.demo'))
+        self.assertIn('is-active', deploy_remote.status_script('linux', 'one.grey.demo'))
 
 
 class DeployTest(unittest.TestCase):
-    """The whole run on this computer as the machine: the server's steps and the supervisor mocked."""
+    """The whole run on this computer as the machine: the supervisor mocked; nothing of the server."""
+
+    def run_deploy(self, running: bool) -> tuple[str, list[str]]:
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(subprocess.run, ['rm', '-rf', tmp])
+        base, prod = os.path.join(tmp, 'env.base'), os.path.join(tmp, 'env.prod')
+        node = os.path.join(tmp, 'node')
+        with open(base, 'w') as f:
+            f.write('PROJECT_NAME=demo\nGREY_PROJECTS=x\n')
+        with open(prod, 'w') as f:
+            f.write(f"REMOTE_MACHINE=local\nREMOTE_DIR={node}\nWORKER_TOKEN='s p'\nDATABASE_PASSWORD=db\n")
+        supervisor: list[str] = []
+
+        def build(goos: str, goarch: str, main: str, out: str) -> None:
+            self.assertEqual(main, './cmd/worker')
+            with open(out, 'w') as f:
+                f.write('#!/bin/sh\n')
+
+        real_run = deploy_remote.Machine.run
+
+        def run(self_: deploy_remote.Machine, script: str, capture: bool = False) -> str:
+            if 'launchctl' in script or 'systemctl' in script:
+                supervisor.append(script)
+                if 'print' in script or 'is-active' in script:
+                    if not running:
+                        raise subprocess.CalledProcessError(1, 'status')
+                    return ''
+                script = script.split('mkdir -p "$HOME')[0]  # moves only, no supervisor
+            return real_run(self_, script, capture)
+
+        patches = [
+            mock.patch.object(deploy_remote, 'BASE_ENV_FILE', base),
+            mock.patch.object(deploy_remote, 'PROD_ENV_FILE', prod),
+            mock.patch.object(deploy_remote, 'get_deploy_config', return_value=REMOTE),
+            mock.patch.object(deploy_remote, 'check_go_format'),
+            mock.patch.object(deploy_remote, 'read_version', return_value='1.2.3'),
+            mock.patch.object(deploy_remote, 'build_binary', side_effect=build),
+            mock.patch.object(deploy_remote, 'SETTLE_SECONDS', 0),
+            mock.patch('time.sleep'),
+            mock.patch.object(deploy_remote.Machine, 'run', run),
+            # nothing of the server: no ssh, no proxy, no DNS
+            mock.patch('scripts.commands.copy_to_remote', side_effect=AssertionError('the server was touched')),
+            mock.patch('scripts.commands.ensure_balancer', side_effect=AssertionError('the server was touched')),
+        ]
+        for p in patches:
+            p.start()
+        self.addCleanup(mock.patch.stopall)
+        deploy_remote.deploy_remote()
+        return node, supervisor
 
     def test_local_run(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            base, prod = os.path.join(tmp, 'env.base'), os.path.join(tmp, 'env.prod')
-            node = os.path.join(tmp, 'node')
-            with open(base, 'w') as f:
-                f.write('PROJECT_NAME=demo\n')
-            with open(prod, 'w') as f:
-                f.write(f"NODE_MACHINE=local\nNODE_DIR={node}\nSECRET='s p'\n")
-            built: list[tuple[str, str]] = []
-            restarted: list[str] = []
+        node, supervisor = self.run_deploy(running=True)
+        self.assertEqual(sorted(os.listdir(node)), ['app', 'env.sh', 'logs', 'service.new'])
+        self.assertEqual(os.stat(os.path.join(node, 'env.sh')).st_mode & 0o777, 0o600)
+        with open(os.path.join(node, 'env.sh')) as f:
+            env = f.read()
+        self.assertIn("export WORKER_TOKEN='s p'", env)
+        self.assertIn('export PROJECT_VERSION=1.2.3', env)
+        for absent in ('DATABASE_PASSWORD', 'REMOTE_MACHINE', 'GREY_PROJECTS', 'NODE_URL'):
+            self.assertNotIn(absent, env)
+        self.assertEqual(len(supervisor), 2)  # the restart, the status
 
-            def build(goos: str, goarch: str, main: str, out: str) -> None:
-                built.append((goos, goarch))
-                with open(out, 'w') as f:  # a "binary" that records migrations
-                    f.write('#!/bin/sh\necho "$@ $SECRET" >> calls\n')  # run in the node's directory
+    def test_not_running(self) -> None:
+        with self.assertRaisesRegex(EnvConfigError, 'does not run'):
+            self.run_deploy(running=False)
 
-            real_run = deploy_remote.Machine.run
-
-            def run(self: deploy_remote.Machine, script: str, capture: bool = False) -> str:
-                if 'launchctl' in script or 'systemctl' in script:
-                    restarted.append(script)
-                    script = script.split('mkdir -p "$HOME')[0]  # moves only, no supervisor
-                return real_run(self, script, capture)
-
-            order: list[str] = []
-            patches = [
-                mock.patch.object(deploy_remote, 'BASE_ENV_FILE', base),
-                mock.patch.object(deploy_remote, 'PROD_ENV_FILE', prod),
-                mock.patch.object(deploy_remote, 'check_registry_config'),
-                mock.patch.object(deploy_remote, 'get_deploy_config', return_value=REMOTE),
-                mock.patch.object(deploy_remote, 'check_go_format'),
-                mock.patch.object(deploy_remote, 'ensure_bus_token'),
-                mock.patch.object(deploy_remote, 'ensure_secret_key'),
-                mock.patch.object(deploy_remote, 'read_version', return_value='1.2.3'),
-                mock.patch.object(deploy_remote, 'ensure_remote_balancer', side_effect=lambda: order.append('balancer')),
-                mock.patch.object(deploy_remote, 'check_dns', side_effect=lambda: order.append('dns')),
-                mock.patch.object(deploy_production, 'update_prod_proxy', side_effect=lambda: order.append('proxy')),
-                mock.patch.object(deploy_remote, 'build_binary', side_effect=build),
-                mock.patch.object(deploy_remote, 'wait_healthy'),
-                mock.patch.object(deploy_remote.Machine, 'run', run),
-            ]
-            for p in patches:
-                p.start()
-            self.addCleanup(mock.patch.stopall)
-            deploy_remote.deploy_remote()
-
-            # The domain first: the server is reached by it (a new remote project has no record yet).
-            self.assertEqual(order, ['dns', 'balancer', 'proxy'])
-            self.assertEqual(len(built), 1)
-            self.assertEqual(sorted(os.listdir(node)), ['.migrate', 'app', 'calls', 'env.sh', 'logs', 'service.new'])
-            self.assertEqual(os.stat(os.path.join(node, 'env.sh')).st_mode & 0o777, 0o600)
-            with open(os.path.join(node, 'env.sh')) as f:
-                env = f.read()
-            self.assertIn("export SECRET='s p'", env)
-            self.assertIn("export NODE_URL=https://demo.example.com/_grey/node", env)
-            self.assertNotIn('NODE_MACHINE', env)
-            with open(os.path.join(node, 'calls')) as f:
-                self.assertEqual(f.read(), 'migrate s p\n')  # app migrate with the environment
-            self.assertEqual(len(restarted), 1)
-
-
-class CheckDNSTest(unittest.TestCase):
-    def check(self, public: str | None, zone: str | None) -> None:
-        from scripts import do_utils, server
-        with mock.patch.object(server, 'public_address', return_value=public), \
-                mock.patch.object(server, 'zone_address', return_value=zone), \
-                mock.patch.object(do_utils, 'ensure_a_record') as ensure:
-            try:
-                deploy_remote.check_dns()
-            finally:
-                ensure.assert_not_called()  # never creates: initinfra does
-
-    def test_public_record(self) -> None:
-        self.check('203.0.113.7', None)
-
-    def test_new_record_in_the_zone(self) -> None:
-        self.check(None, '203.0.113.7')
-
-    def test_missing_points_to_initinfra(self) -> None:
-        from scripts.errors import EnvConfigError
-        with self.assertRaisesRegex(EnvConfigError, 'pc initinfra'):
-            self.check(None, None)
-
-
-class WaitHealthyTest(unittest.TestCase):
-    def test_waits_for_200(self) -> None:
-        import http.server
-        import threading
-        codes = iter([503, 200])
-
-        class Health(http.server.BaseHTTPRequestHandler):
-            def do_GET(self) -> None:
-                self.send_response(next(codes))
-                self.end_headers()
-
-            def log_message(self, *args) -> None:
-                pass
-        httpd = http.server.HTTPServer(('127.0.0.1', 0), Health)
-        threading.Thread(target=httpd.serve_forever, daemon=True).start()
-        self.addCleanup(httpd.server_close)
-        self.addCleanup(httpd.shutdown)
-        with mock.patch.object(deploy_remote, 'HEALTH_POLL', 0.01, create=True), mock.patch('time.sleep'):
-            deploy_remote.wait_healthy(f'http://127.0.0.1:{httpd.server_port}/health', timeout=5)
 
 if __name__ == '__main__':
     unittest.main()

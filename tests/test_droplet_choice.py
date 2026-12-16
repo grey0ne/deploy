@@ -44,12 +44,11 @@ def answers(*values: str) -> mock.Mock:
     return mock.Mock(side_effect=ask)
 
 
-def choose(*values: str, preferred: str = 'demo-app', domain: str | None = None,
-           allow_new: bool = True) -> tuple[Choice, list[str]]:
+def choose(*values: str, preferred: str = 'demo-app', domain: str | None = None) -> tuple[Choice, list[str]]:
     lines: list[str] = []
     choice = choose_droplet(
         DROPLETS, TEMPLATE, preferred_name=preferred, domain_address=domain, ask=answers(*values),
-        say=lines.append, allow_new=allow_new,
+        say=lines.append,
     )
     return choice, lines
 
@@ -94,13 +93,6 @@ class ChooseDropletTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             choose('3', '', 'n')
 
-    def test_remote_project_offers_no_new_droplet(self) -> None:
-        # 3 would be "new" with allow_new: refused, asked again.
-        choice, lines = choose('3', '2', allow_new=False)
-        self.assertEqual(choice.name, 'web')
-        self.assertFalse(any('New droplet' in line for line in lines))
-        self.assertIn('Enter a number from 1 to 2', lines)
-
     def test_end_of_input_cancels(self) -> None:
         with self.assertRaises(SystemExit):
             choose()
@@ -111,7 +103,7 @@ class InitInfraTest(unittest.TestCase):
 
     def run_init(self, choice: Choice, fingerprint: str = 'aa:bb', db_error: Exception | None = None,
                  scripts: list[str] | None = None, scripts_error: Exception | None = None,
-                 logs_error: Exception | None = None, remote: bool = False) -> dict[str, mock.Mock]:
+                 logs_error: Exception | None = None) -> dict[str, mock.Mock]:
         env = mock.patch.multiple(
             do_init.project_env, do_token='token', do_ssh_fingerprint=fingerprint,
         )
@@ -125,10 +117,9 @@ class InitInfraTest(unittest.TestCase):
                 # never the project's real infrascripts/ over ssh
                 'find_scripts', 'run_infra_scripts', 'project_script_env',
                 # nor the server's log settings or the Grey ID API
-                'setup_log_rotation', 'ensure_project_client', 'ensure_project_spaces', '_remote',
+                'setup_log_rotation', 'ensure_project_client',
             )
         }
-        mocks['_remote'].return_value = remote
         self.addCleanup(mock.patch.stopall)
         env.start()
         self.addCleanup(env.stop)
@@ -188,17 +179,6 @@ class InitInfraTest(unittest.TestCase):
 
     def test_log_rotation_failure_does_not_stop_initinfra(self) -> None:
         mocks = self.run_init(Choice(DROPLETS[0], 'web'), logs_error=do_init.ServerLogsError('no python3'))
-        mocks['ensure_project_client'].assert_called_once_with()
-
-    def test_remote_project_gets_only_the_domain_and_its_services(self) -> None:
-        mocks = self.run_init(Choice(DROPLETS[1], 'apps'), fingerprint='', remote=True)
-        self.assertFalse(mocks['choose_droplet'].call_args.kwargs['allow_new'])
-        mocks['save_env_option'].assert_any_call('DO_DROPLET_NAME', 'apps', create=True)
-        mocks['ensure_a_record'].assert_called_once_with('demo.example.com', '2.2.2.2')
-        for name in ('get_or_create_project', 'get_or_create_droplet', 'get_or_create_pg_cluster',
-                     'add_pg_firewall_rule', 'setup_database_user', 'run_infra_scripts', 'setup_log_rotation'):
-            mocks[name].assert_not_called()
-        mocks['ensure_project_spaces'].assert_called_once()
         mocks['ensure_project_client'].assert_called_once_with()
 
     def test_infra_script_failure_is_reported(self) -> None:

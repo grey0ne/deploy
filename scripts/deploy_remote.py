@@ -1,23 +1,18 @@
-"""`pc deployremote`: a project whose Go backend runs outside the server (deploy.json
-``"go": {"transport": "remote"}``), on a machine of its own — greyci on a build machine.
+"""`pc deployremote`: installs the project's program of deploy.json ``"remote"`` on a machine
+outside the server — the worker of a CI on a build machine. The program reaches the project by
+itself (over its public HTTPS, e.g. a duplex HTTP/2 channel through the balancer); the server is
+not touched: no stack, no proxy file, no DNS.
 
-The service is a node of the balancer (go_utils nodex) that connects over the public HTTPS
-listener: ``NODE_URL=https://<PROJECT_DOMAIN>/_grey/node``, its bus client in the project's proxy
-file with ``remote_nodes: true`` (proxy 0.9.0+). The server keeps only that file and the DNS
-record of the domain (pointing at the balancer); no stack, no image.
+The machine is ``REMOTE_MACHINE`` of env.prod: ``local`` (this computer) or ``user@host`` (ssh). In
+``REMOTE_DIR`` (default ``~/grey/<project>``) it gets the binary ``app`` (``remote.main``, built
+here for its platform), ``env.sh`` — only the variables ``remote.env`` names (and PROJECT_NAME,
+PROJECT_DOMAIN, PROJECT_VERSION), readable by the owner only: the server's secrets never leave
+env.prod — and ``logs/app.log``. It runs under the machine's own supervisor: a launchd agent on
+macOS, a systemd user unit on Linux; both start ``/bin/sh -c '. ./env.sh && exec ./app'``, so no
+secret is in the agent's or unit's file and SIGTERM reaches the program.
 
-The machine is ``NODE_MACHINE`` of env.prod: ``local`` (this computer) or ``user@host`` (ssh). In
-``NODE_DIR`` (default ``~/grey/<project>``) it gets the binary ``app`` (built here for its
-platform), ``env.sh`` — the environment of env.base and env.prod, the way the containers of other
-projects get their env files, readable by the owner only — and ``logs/app.log``. The service runs
-under the machine's own supervisor: a launchd agent on macOS, a systemd user unit on Linux; both
-start ``/bin/sh -c '. ./env.sh && exec ./app'``, so no secret is in the agent's or unit's file and
-SIGTERM reaches the app (it drains: the balancer holds new requests for the restarted node).
-
-Steps: checks (gofmt, the components), the balancer at a version with remote nodes, the DNS
-record, the proxy file, the build, migrations (go.migrate_command on the machine, ``app`` on its
-PATH), the restart, then ``https://<domain>/health`` through the balancer. The version is the one
-in environment/version: bumping and committing it is the change's own job (BEST_PRACTICES).
+Steps: gofmt, the build, the files, the restart, then a check that the service still runs a few
+seconds later. The version is the one in environment/version.
 """
 import os
 import plistlib
@@ -25,41 +20,33 @@ import shlex
 import subprocess
 import tempfile
 import time
-import urllib.error
-import urllib.request
 from dataclasses import dataclass
 
-from scripts import proxy_version
-from scripts.bus import REMOTE_NODE_PATH, ensure_token as ensure_bus_token
-from scripts.commands import (
-    build_proxy_image, deployed_proxy_image, ensure_balancer, login_registry, plan_proxy_image, push_proxy_image,
-)
-from scripts.compose.services import prod_proxy_image
-from scripts.constants import BASE_ENV_FILE, PROD_ENV_FILE, check_registry_config, project_env
-from scripts.deploy_config import DeployConfig, get_deploy_config
+from scripts.constants import BASE_ENV_FILE, PROD_ENV_FILE, project_env
+from scripts.deploy_config import RemoteConfig, get_deploy_config
 from scripts.env_files import parse_env_file
 from scripts.errors import EnvConfigError
 from scripts.go_format import check_go_format
 from scripts.paths import GO_DIR
 from scripts.printing import print_status
 from scripts.release import read_version
-from scripts.secret_key import ensure_secret_key
 
-MACHINE_VAR = 'NODE_MACHINE'
-DIR_VAR = 'NODE_DIR'
+MACHINE_VAR = 'REMOTE_MACHINE'
+DIR_VAR = 'REMOTE_DIR'
 LOCAL = 'local'
-# The first proxy that accepts nodes over its HTTPS listener (remote_nodes).
-REMOTE_NODES_PROXY = (0, 9, 0)
-# launchd's and systemd's wait for the app to drain after SIGTERM (nodex drains within 25 s).
+# launchd's and systemd's wait for the program to stop after SIGTERM (a CI worker stops its build).
 STOP_TIMEOUT = 30
-HEALTH_TIMEOUT = 90
+# The service must still run this long after the restart (a bad env.sh exits at once).
+SETTLE_SECONDS = 5
+# Always given to the program.
+ALWAYS = ('PROJECT_NAME', 'PROJECT_DOMAIN')
 # launchd starts agents with a bare PATH: the tools a build machine runs (git, docker, go).
 DEFAULT_PATH = '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin'
 
 
 @dataclass(frozen=True)
 class Machine:
-    """Where the service runs: this computer (target None) or ``user@host`` over ssh."""
+    """Where the program runs: this computer (target None) or ``user@host`` over ssh."""
     target: str | None
 
     @property
@@ -84,11 +71,11 @@ class Machine:
 def machine_from(values: dict[str, str]) -> Machine:
     target = values.get(MACHINE_VAR, '').strip()
     if not target:
-        raise EnvConfigError(f'{MACHINE_VAR} is not set in env.prod: "{LOCAL}" or user@host of the machine the service runs on')
+        raise EnvConfigError(f'{MACHINE_VAR} is not set in env.prod: "{LOCAL}" or user@host of the machine the program runs on')
     return Machine(None if target == LOCAL else target)
 
 
-def node_dir(values: dict[str, str]) -> str:
+def remote_dir(values: dict[str, str]) -> str:
     """The directory on the machine, for its shell (``~`` expanded there)."""
     directory = values.get(DIR_VAR, '').strip() or f'~/grey/{project_env.project_name}'
     if any(c in directory for c in ' \'"$`\\'):
@@ -96,25 +83,14 @@ def node_dir(values: dict[str, str]) -> str:
     return directory
 
 
-def remote_node_url(domain: str) -> str:
-    return f'https://{domain}{REMOTE_NODE_PATH}'
-
-
 def service_label(project: str) -> str:
     return f'one.grey.{project}'
 
 
-def check_remote_config(config: DeployConfig) -> None:
-    """Only a Go backend runs on the machine: everything else would need the server's stack."""
-    if not config.go_remote:
-        raise EnvConfigError('pc deployremote is for deploy.json "go": {"transport": "remote"}; this project: pc deployprod')
-    others = [name for name, enabled in (
-        ('django', config.django.enabled), ('fastapi', config.fastapi.enabled), ('nextjs', config.nextjs.enabled),
-        ('spa', config.spa.enabled), ('celery', config.celery_enabled), ('centrifugo', config.centrifugo_enabled),
-        ('containers', bool(config.containers)),
-    ) if enabled]
-    if others:
-        raise EnvConfigError(f'go.transport "remote": only the Go backend runs on the machine, not {", ".join(others)}')
+def check_remote_config(remote: RemoteConfig) -> None:
+    if not remote.enabled:
+        raise EnvConfigError('pc deployremote installs the program of deploy.json "remote" ({"main": "./cmd/…", "env": […]}); '
+                             'this project has none')
 
 
 def go_platform(uname: str) -> tuple[str, str]:
@@ -130,10 +106,16 @@ def go_platform(uname: str) -> tuple[str, str]:
     return goos, goarch
 
 
-def service_environment(values: dict[str, str], version: str) -> dict[str, str]:
-    """The app's environment on the machine: the env files and how it reaches the balancer."""
-    env = {k: v for k, v in values.items() if k not in (MACHINE_VAR, DIR_VAR)}
-    env['NODE_URL'] = remote_node_url(project_env.project_domain)
+def passes(name: str, wanted: tuple[str, ...]) -> bool:
+    """The variable is one remote.env names (a name, or a prefix ending in "_")."""
+    if name in ALWAYS:
+        return True
+    return any(name == w or (w.endswith('_') and name.startswith(w)) for w in wanted)
+
+
+def service_environment(values: dict[str, str], wanted: tuple[str, ...], version: str) -> dict[str, str]:
+    """The program's environment on the machine: only what remote.env names."""
+    env = {k: v for k, v in values.items() if k not in (MACHINE_VAR, DIR_VAR) and passes(k, wanted)}
     env['PROJECT_VERSION'] = version
     env.setdefault('PATH', DEFAULT_PATH)
     return env
@@ -169,7 +151,7 @@ def systemd_unit(project: str, directory: str) -> str:
     return '\n'.join([
         '# Generated by deploy (pc deployremote); changes are overwritten.',
         '[Unit]',
-        f'Description={project} (a remote node of the Grey balancer)',
+        f'Description={project} (deploy.json "remote" of the project)',
         'After=network-online.target',
         '',
         '[Service]',
@@ -194,7 +176,7 @@ def restart_script(goos: str, label: str, directory: str, service_file: str) -> 
             'set -e',
             'mkdir -p "$HOME/Library/LaunchAgents"',
             f'mv {service_file} "{plist}"',
-            # bootout waits for the app to exit (ExitTimeOut): the old node drains first
+            # bootout waits for the program to exit (ExitTimeOut)
             f'launchctl bootout "gui/$(id -u)/{label}" 2>/dev/null || true',
             f'launchctl bootstrap "gui/$(id -u)" "{plist}"',
         ])
@@ -212,92 +194,51 @@ def restart_script(goos: str, label: str, directory: str, service_file: str) -> 
     ])
 
 
-def accepts_remote_nodes(image: str | None) -> bool:
-    """The proxy image is a version with remote nodes."""
-    version = proxy_version.image_version(image) if image else None
-    return version is not None and version >= REMOTE_NODES_PROXY
-
-
-def ensure_remote_balancer() -> None:
-    """The balancer must accept remote nodes; deploy's own PROXY_VERSION is rolled out like
-    deployprod does it (only upgrades)."""
-    minimum = '.'.join(map(str, REMOTE_NODES_PROXY))
-    if not accepts_remote_nodes(prod_proxy_image()):
-        raise EnvConfigError(f'remote nodes need proxy {minimum}+: update the deploy submodule')
-    login_registry()
-    proxy_plan = plan_proxy_image()
-    build_proxy_image(proxy_plan)
-    push_proxy_image(proxy_plan)
-    ensure_balancer()
-    deployed = deployed_proxy_image()
-    if not accepts_remote_nodes(deployed):
-        raise EnvConfigError(f'the balancer runs {deployed or "no proxy"}: remote nodes need proxy {minimum}+')
-
-
-def check_dns() -> None:
-    """PROJECT_DOMAIN has an address — in public DNS or, created a moment ago, in its DigitalOcean
-    zone. Only checked: the record is initinfra's, as for every project (deployremote creates no
-    infrastructure); the deploy reaches the server by the domain (scripts/server.py)."""
-    from scripts.server import public_address, zone_address
-    domain = project_env.project_domain
-    if public_address(domain) is None and zone_address(domain) is None:
-        raise EnvConfigError(f'{domain} has no DNS record: run pc initinfra first (it points the domain at the balancer)')
-
-
 def build_binary(goos: str, goarch: str, main: str, out: str) -> None:
     print_status(f'Building {main} for {goos}/{goarch}')
     env = {**os.environ, 'CGO_ENABLED': '0', 'GOOS': goos, 'GOARCH': goarch}
     subprocess.run(['go', 'build', '-trimpath', '-ldflags=-s -w', '-o', out, main], cwd=GO_DIR, env=env, check=True)
 
 
-def wait_healthy(url: str, timeout: float = HEALTH_TIMEOUT) -> None:
-    deadline = time.monotonic() + timeout
-    last = ''
-    while time.monotonic() < deadline:
-        try:
-            with urllib.request.urlopen(url, timeout=10) as response:
-                if response.status == 200:
-                    print_status(f'{url}: 200')
-                    return
-                last = str(response.status)
-        except urllib.error.HTTPError as e:
-            last = str(e.code)
-        except OSError as e:
-            last = str(e)
-        time.sleep(2)
-    raise EnvConfigError(f'{url} did not answer 200 within {timeout:.0f} s (last: {last}); see logs/app.log on the machine')
+def status_script(goos: str, label: str) -> str:
+    """Exits 0 while the service runs."""
+    if goos == 'darwin':
+        # launchctl print shows "state = running" and the pid of a running agent
+        return f'launchctl print "gui/$(id -u)/{label}" | grep -q "state = running"'
+    return f'systemctl --user is-active --quiet {label}.service'
+
+
+def check_running(machine: Machine, goos: str, label: str, directory: str, settle: float = SETTLE_SECONDS) -> None:
+    time.sleep(settle)
+    try:
+        machine.run(status_script(goos, label))
+    except subprocess.CalledProcessError:
+        log = machine.run(f'tail -n 20 {shlex.quote(directory)}/logs/app.log 2>/dev/null || true', capture=True)
+        raise EnvConfigError(f'{label} does not run on {machine.name}; the end of {directory}/logs/app.log:\n{log}')
 
 
 def deploy_remote() -> None:
-    from scripts.deploy_production import update_prod_proxy
-    check_registry_config()
     config = get_deploy_config()
-    check_remote_config(config)
+    check_remote_config(config.remote)
     print_status('Checking the Go sources with gofmt')
     check_go_format(GO_DIR)
-    ensure_bus_token(PROD_ENV_FILE)
-    ensure_secret_key(PROD_ENV_FILE)
     values = {**parse_env_file(BASE_ENV_FILE), **parse_env_file(PROD_ENV_FILE)}
     machine = machine_from(values)
-    directory = machine.run(f'mkdir -p {node_dir(values)}/logs && cd {node_dir(values)} && pwd', capture=True).strip()
+    directory = machine.run(f'mkdir -p {remote_dir(values)}/logs && cd {remote_dir(values)} && pwd', capture=True).strip()
     goos, goarch = go_platform(machine.run('uname -sm', capture=True).strip())
     version = read_version()
     project = project_env.project_name
     label = service_label(project)
-    print_status(f'Deploying {project} {version} to {machine.name}: {directory}')
-
-    check_dns()  # first: the server is reached by PROJECT_DOMAIN (scripts/server.py)
-    ensure_remote_balancer()
-    update_prod_proxy()  # the client with remote_nodes before the node connects
+    print_status(f'Installing {project} {config.remote.main} {version} on {machine.name}: {directory}')
 
     q = shlex.quote(directory)
     with tempfile.TemporaryDirectory() as tmp:
         binary = os.path.join(tmp, 'app')
-        build_binary(goos, goarch, config.go.main, binary)
+        build_binary(goos, goarch, config.remote.main, binary)
         env_path = os.path.join(tmp, 'env.sh')
         fd = os.open(env_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, 'w', encoding='utf-8') as f:
-            f.write(env_script(service_environment(values, version)))
+            f.write(env_script(service_environment(values, config.remote.env, version)))
         service_path = os.path.join(tmp, 'service')
         with open(service_path, 'wb') as f:
             f.write(launchd_plist(label, directory) if goos == 'darwin' else systemd_unit(project, directory).encode())
@@ -306,11 +247,7 @@ def deploy_remote() -> None:
         machine.copy(env_path, f'{q}/env.sh.new')
         machine.copy(service_path, f'{q}/service.new')
     machine.run(f'set -e\ncd {q}\nchmod 600 env.sh.new && mv env.sh.new env.sh\nchmod 755 app.new')
-    if config.go.migrate_command:
-        print_status('Migrations')
-        machine.run(f'set -e\ncd {q}\n. ./env.sh\nPATH={q}/.migrate:$PATH\nmkdir -p .migrate && ln -sf {q}/app.new .migrate/app\n'
-                    f'{config.go.migrate_command}')
     print_status(f'Restarting {label}')
     machine.run(f'set -e\ncd {q}\nmv app.new app\n' + restart_script(goos, label, directory, f'{q}/service.new'))
-    wait_healthy(f'https://{project_env.project_domain}/health')
-    print_status(f'{project} {version} serves at https://{project_env.project_domain} from {machine.name}')
+    check_running(machine, goos, label, directory)
+    print_status(f'{project} {version} runs on {machine.name} ({label}; logs: {directory}/logs/app.log)')

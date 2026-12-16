@@ -190,8 +190,6 @@ def deploy_production(args: list[str] | None = None):
     bump = parse_deploy_args(args)
     check_registry_config()
     config = get_deploy_config()
-    if config.go_remote:
-        raise EnvConfigError('go.transport "remote": the project runs outside the server, deploy it with pc deployremote')
     check_container_files(config)  # before the version bump: fail without side effects
     if config.spa.enabled:
         check_spa_sources(config.spa)  # before the version bump: fail without side effects

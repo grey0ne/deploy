@@ -187,7 +187,7 @@ sends only `packages` to the build.
 | `ports` | Raw TCP ports served by the binary itself instead of HTTP through the proxy (SMTP, IMAP, …): `25` or `"2525:25"` (`published:target`). With `transport` `"http"` dev publishes them on the host, production on the node in host mode (the server sees the real client addresses). With `"node"` the balancer serves them (`proxy/README.md`, *Ports*): it publishes them (the union of every project's, registered in `<sites dir>/<project>.ports`; a change restarts the balancer once) and carries each connection to a node, which accepts it with go_utils `nodex.ListenTCP` (client address and TLS parameters included). The object form `{"port": 993, "target": 993, "tls": true}` makes the balancer terminate TLS from the first byte, `{"port": 25, "protocol": "smtp"}` makes it greet and terminate STARTTLS (both with the certificate of `PROJECT_DOMAIN`; the node then needs no certificate). `80` and `443` belong to the balancer. |
 | `migrate_command` | Run by `pc migrate` and on `deployprod`. `app` is the binary: in production `/usr/local/bin/app`, in dev `go run <main>` on the mounted source, e.g. `"app migrate"`. With go_utils `db.Service` it is the only place migrations run in production (`serve` refuses pending ones); the dev container gets `DATABASE_MIGRATE_ON_START=true`, so dev `serve` applies them itself. |
 | `tls_certs` | Mount the certificate of `PROJECT_DOMAIN` read-only at `/certs` for TLS on the `ports`. Dev: the dev balancer certificate (`TLS_CERT_FILE`, `TLS_KEY_FILE`). Production: the Let's Encrypt cache of the proxy (`TLS_ACME_CACHE_DIR`, `TLS_DOMAIN`): the file named after the domain holds the private key and the certificate chain, renewed by the proxy; the binary should reread it (e.g. on every handshake or periodically). |
-| `transport` | How the balancer reaches the HTTP server: `"http"` (default: an upstream on the container's port) or `"node"`: the service connects to the balancer itself (go_utils `nodex`, used by `httpx.Serve`; `proxy/NODES.md`) and needs no port. The container gets `NODE_URL` (`http://proxy:7070/node`, the token is `BUS_TOKEN`, generated like the bus's) and `NODE_READY_FILE`, the routes become `node: PROJECT_NAME`, the project's proxy file gets its client even without `bus.enabled`; in production a healthcheck on the ready file, a 30 s stop grace period and `start-first` updates (`stop-first` with `ports`): the new node serves before the old one drains. The first deploy with `"node"` uploads the proxy file before the stack update. A busx client then uses the node connection too. Not with `nextjs.backend` `go` (Next.js calls the port). `"remote"`: a node too, but in production it runs on a machine of its own (a build machine: greyci) and connects over the public HTTPS listener, `NODE_URL=https://PROJECT_DOMAIN/_grey/node` (its client gets `remote_nodes: true`, proxy 0.9.0+); deployed by `pc deployremote`, never `deployprod`; in dev a node like any other. Only the Go backend, no `ports`, no other component or container (see *Remote projects*). |
+| `transport` | How the balancer reaches the HTTP server: `"http"` (default: an upstream on the container's port) or `"node"`: the service connects to the balancer itself (go_utils `nodex`, used by `httpx.Serve`; `proxy/NODES.md`) and needs no port. The container gets `NODE_URL` (`http://proxy:7070/node`, the token is `BUS_TOKEN`, generated like the bus's) and `NODE_READY_FILE`, the routes become `node: PROJECT_NAME`, the project's proxy file gets its client even without `bus.enabled`; in production a healthcheck on the ready file, a 30 s stop grace period and `start-first` updates (`stop-first` with `ports`): the new node serves before the old one drains. The first deploy with `"node"` uploads the proxy file before the stack update. A busx client then uses the node connection too. Not with `nextjs.backend` `go` (Next.js calls the port). |
 
 `deployprod` refuses unformatted Go code before it bumps the version: `gofmt -l` (of the build
 image's Go) over the tracked `.go` files of `go_backend/`, except `vendor/` and `testdata/`. Fix with
@@ -588,33 +588,33 @@ FastAPI (`"stack": "fastapi"`):
 environment (`dev` / `prod`), whether it needs the dev compose files and a required component.
 Tests: `python3.15 -m unittest discover deploy/tests` from a project root.
 
-## Remote projects
+## Remote programs
 
-A project with `"go": {"transport": "remote"}` runs its Go backend outside the server: on this
-computer or on another machine, as a node of the balancer over its public HTTPS listener.
+A project may have a program that runs outside the server — the worker of a CI on a build machine —
+declared in deploy.json:
 
-`pc initinfra` first, once, interactive and apart from the deploys as for every project: it asks for
-the balancer's droplet among the existing ones (no new droplet is offered), points `PROJECT_DOMAIN`
-at it, writes `DO_DROPLET_NAME`, and sets up the project's Spaces and Grey ID client; no database,
-infrascripts or server settings (the project brings its own database, `DATABASE_*` of env.prod).
+```json
+"remote": {"main": "./cmd/worker", "env": ["WORKER_", "DEPLOY_TIMEOUT"]}
+```
 
-`pc deployremote` (instead of `deployprod`) creates no infrastructure:
+`main` is its package inside `go_backend/`; `env` names the variables of env.base/env.prod it gets
+(a name, or a prefix ending in `_`), plus `PROJECT_NAME`, `PROJECT_DOMAIN` and `PROJECT_VERSION`:
+nothing else leaves env.prod, so the server's secrets (`DATABASE_*`, `SECRET_KEY`, …) never reach
+the machine. The program reaches the project by itself over its public HTTPS (e.g. a duplex HTTP/2
+request through the balancer, which passes long streams); the project itself is deployed as usual
+by `pc deployprod`.
 
-1. checks: only the Go backend, gofmt; `BUS_TOKEN` and `SECRET_KEY` in env.prod;
-2. the machine: `NODE_MACHINE` in env.prod — `local` or `user@host` (ssh) —, its directory
-   `NODE_DIR` (default `~/grey/<project>`) and its platform (`uname -sm`: macOS or Linux, arm64 or
+`pc deployremote` installs it and touches nothing on the server (no stack, proxy file or DNS):
+
+1. gofmt; the machine: `REMOTE_MACHINE` in env.prod — `local` or `user@host` (ssh) —, its directory
+   `REMOTE_DIR` (default `~/grey/<project>`) and its platform (`uname -sm`: macOS or Linux, arm64 or
    x86_64);
-3. `PROJECT_DOMAIN` checked first (in public DNS or, just created, in its DigitalOcean zone; none:
-   run `pc initinfra`), then the balancer at a version with remote nodes (rolled out like `deployprod` does it),
-   the project's proxy file (routes `node: PROJECT_NAME`, its client with `remote_nodes: true`);
-4. the binary built here for the machine (`CGO_ENABLED=0`), copied with `env.sh` (env.base and
-   env.prod as `export NAME='value'`, mode 0600; `NODE_URL`, `PROJECT_VERSION` of
-   environment/version — the version is not bumped: the change's author does it);
-5. `go.migrate_command` on the machine (`app` on its PATH, the environment of `env.sh`);
-6. the restart under the machine's supervisor — a launchd agent `one.grey.<project>` on macOS
+2. the binary built here for the machine (`CGO_ENABLED=0`), copied as `app` with `env.sh` (the
+   variables above as `export NAME='value'`, mode 0600; the version of environment/version, not
+   bumped);
+3. the restart under the machine's supervisor — a launchd agent `one.grey.<project>` on macOS
    (`~/Library/LaunchAgents`), a systemd user unit on Linux (`loginctl enable-linger` so it runs
-   without a login) — `/bin/sh -c '. ./env.sh && exec ./app'`, output in `logs/app.log`; the old
-   process drains on SIGTERM while the balancer holds requests for the new one;
-7. `https://PROJECT_DOMAIN/health` through the balancer must answer 200.
+   without a login) — `/bin/sh -c '. ./env.sh && exec ./app'`, output in `logs/app.log`;
+4. the service must still run 5 s later (else the end of its log is shown).
 
-The machine needs no Docker for the service itself, and no port open: it only dials out to 443.
+The machine needs no port open: the program only dials out.

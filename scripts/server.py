@@ -6,7 +6,7 @@ made before the record existed (initinfra itself resolves the domain before crea
 macOS keeps such answers for the SOA minimum TTL of the zone). Then the address comes from public
 DNS over HTTPS — the answer Let's Encrypt and the users get — and ssh connects to it with
 ``HostKeyAlias=PROJECT_DOMAIN``, so the server's key is still checked against the domain's
-known_hosts entry. A record created a moment ago (initinfra, deployremote) may be in no resolver
+known_hosts entry. A record created a moment ago (initinfra) may be in no resolver
 yet — one asked before it existed keeps "no such host" for the zone's SOA minimum TTL —: then the
 address is the record of the domain's zone in the DigitalOcean account (DO_TOKEN), its source.
 Nothing is stored: a stale saved IP could point a deploy at another server.

@@ -138,9 +138,9 @@ COMMANDS: tuple[Command, ...] = (
     command('deployprod deploy', 'Build, push and deploy the production stack (migrations, proxy config); the version of '
             'environment/version is bumped and committed first, --no-bump deploys it as it is and commits nothing (greyci)',
             'scripts.deploy_production:deploy_production', group='Production', env='prod'),
-    command('deployremote', 'Deploy a project with go.transport "remote": the Go backend built for and run on the machine '
-            'NODE_MACHINE of env.prod ("local" or user@host; launchd or systemd --user, in NODE_DIR, default ~/grey/<project>), '
-            'connected to the balancer over https://PROJECT_DOMAIN/_grey/node; the server gets only the proxy file and DNS',
+    command('deployremote', 'Install the program of deploy.json "remote" (e.g. a CI worker) on the machine REMOTE_MACHINE '
+            'of env.prod ("local" or user@host; launchd or systemd --user, in REMOTE_DIR, default ~/grey/<project>) with '
+            'only the variables remote.env names; the server is not touched',
             'scripts.deploy_remote:deploy_remote', group='Production', env='prod', takes_args=False),
     command('removeprod', 'Remove the project runtime from the server (stack, proxy sites, env files, images); '
             'keeps the database, S3 and backend_data: pc removeprod [--yes]',

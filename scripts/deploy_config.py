@@ -18,8 +18,8 @@ from scripts.printing import print_error
 DEPLOY_CONFIG_FILE = os.path.join(PROJECT_DIR, 'deploy.json')
 
 BackendName = Literal['django', 'fastapi', 'go']
-GoTransport = Literal['http', 'node', 'remote']
-GO_TRANSPORTS: tuple[GoTransport, ...] = ('http', 'node', 'remote')
+GoTransport = Literal['http', 'node']
+GO_TRANSPORTS: tuple[GoTransport, ...] = ('http', 'node')
 BACKENDS: tuple[BackendName, ...] = ('django', 'fastapi', 'go')
 
 DEFAULT_SERVICES = {
@@ -128,10 +128,21 @@ class GoConfig:
     tls_certs: bool = False
     # How the balancer reaches the HTTP server: "http" (an upstream on the container's port) or
     # "node" (the service connects to the balancer itself, go_utils nodex: NODE_URL, no port;
-    # proxy/NODES.md) or "remote" (a node too, but in production it runs on a machine outside the
-    # server and connects over the public HTTPS listener: deployed by `pc deployremote`, never
-    # by deployprod; in dev it is a node like any other).
+    # proxy/NODES.md).
     transport: GoTransport = 'http'
+
+
+@dataclass(frozen=True)
+class RemoteConfig:
+    """A program of the project run on a machine outside the server (deploy.json "remote"),
+    installed by `pc deployremote`: e.g. the worker of a CI on a build machine. It reaches the
+    project itself (over its public HTTPS); the server knows nothing of it."""
+    enabled: bool = False
+    # Its main package, relative to go_backend/.
+    main: str = ''
+    # The variables of env.base/env.prod it gets: names, or prefixes ending in "_" ("WORKER_");
+    # PROJECT_NAME and PROJECT_DOMAIN always. Never the rest: the server's secrets stay there.
+    env: tuple[str, ...] = ()
 
 
 # Names the generated compose files already use for their own services
@@ -248,15 +259,13 @@ class DeployConfig:
     # Browsers subscribing to the bus (deploy.json bus.browser), None: none.
     bus_browser: BusBrowserConfig | None = None
 
-    @property
-    def go_node(self) -> bool:
-        """The Go backend is a node of the balancer (go.transport "node" or "remote")."""
-        return self.go.enabled and self.go.transport in ('node', 'remote')
+    # A program on a machine outside the server (pc deployremote).
+    remote: RemoteConfig = field(default_factory=RemoteConfig)
 
     @property
-    def go_remote(self) -> bool:
-        """The Go backend runs outside the server in production (go.transport "remote")."""
-        return self.go.enabled and self.go.transport == 'remote'
+    def go_node(self) -> bool:
+        """The Go backend is a node of the balancer (go.transport "node")."""
+        return self.go.enabled and self.go.transport == 'node'
 
     @property
     def bus_client(self) -> bool:
@@ -531,9 +540,7 @@ def _parse_go(data: dict) -> GoConfig:
         raise DeployConfigError('deploy.json field "go.migrate_command" must be a string')
     transport = section.get('transport', 'http')
     if transport not in GO_TRANSPORTS:
-        raise DeployConfigError(f'deploy.json field "go.transport" must be "http", "node" or "remote", got: {transport!r}')
-    if transport == 'remote' and ports:
-        raise DeployConfigError('deploy.json field "go.ports": not supported with "go.transport": "remote"')
+        raise DeployConfigError(f'deploy.json field "go.transport" must be "http" or "node", got: {transport!r}')
     if transport != 'node' and any(p.tls or p.protocol != 'tcp' for p in ports):
         raise DeployConfigError(
             'deploy.json field "go.ports": "tls" and "protocol" are served by the balancer, '
@@ -548,6 +555,24 @@ def _parse_go(data: dict) -> GoConfig:
         tls_certs=_parse_bool(section.get('tls_certs'), False),
         transport=transport,
     )
+
+
+def _parse_remote(data: dict) -> RemoteConfig:
+    section = _section(data, 'remote')
+    if section is None:
+        return RemoteConfig()
+    unknown = set(section) - {'main', 'env', 'enabled', 'environments'}
+    if unknown:
+        raise DeployConfigError(f'deploy.json field "remote" has unknown keys: {", ".join(sorted(unknown))}')
+    main = section.get('main')
+    if not isinstance(main, str) or not _GO_MAIN_RE.match(main) or '..' in main.split('/'):
+        raise DeployConfigError(
+            f'deploy.json field "remote.main" must be a package path inside go_backend/ like "./cmd/worker", got: {main!r}'
+        )
+    env = section.get('env', [])
+    if not isinstance(env, list) or not all(isinstance(e, str) and _ENV_NAME_RE.match(e) for e in env):
+        raise DeployConfigError('deploy.json field "remote.env" must be a list of variable names or prefixes ending in "_"')
+    return RemoteConfig(enabled=True, main=main, env=tuple(env))
 
 
 def _parse_spa(data: dict, backends: tuple[BackendName, ...]) -> SpaConfig:
@@ -887,6 +912,7 @@ def load_deploy_config() -> DeployConfig:
         greyid=_parse_greyid(data),
         bus_enabled=bus_enabled,
         bus_browser=bus_browser,
+        remote=_parse_remote(data),
     )
     config = _apply_compose_profiles_fallback(config)
     _validate_components(config)

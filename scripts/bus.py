@@ -17,9 +17,6 @@ BUS_PORT = 7070
 BUS_URL = f'ws://{BUS_HOST}:{BUS_PORT}/bus'
 # A Go backend with go.transport "node" connects here with the same token (go_utils nodex).
 NODE_URL = f'http://{BUS_HOST}:{BUS_PORT}/node'
-# go.transport "remote" in production: a machine outside the server, over the public HTTPS listener
-# of the project's domain (proxy RemoteNodePath).
-REMOTE_NODE_PATH = '/_grey/node'
 # nodex creates it once the node first served (NODE_READY_FILE): the container's healthcheck.
 NODE_READY_FILE = '/tmp/node-ready'
 TOKEN_VAR = 'BUS_TOKEN'
@@ -50,9 +47,8 @@ def token_sha256(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def bus_section(project_name: str, token: str, remote_nodes: bool = False) -> dict:
-    """The ``bus`` section of the project's proxy config file; ``remote_nodes``: its nodes may
-    connect from another machine (go.transport "remote", proxy 0.9.0+)."""
+def bus_section(project_name: str, token: str) -> dict:
+    """The ``bus`` section of the project's proxy config file."""
     namespace = [f'{project_name}.*']
     client: dict = {
         'name': project_name,
@@ -60,8 +56,6 @@ def bus_section(project_name: str, token: str, remote_nodes: bool = False) -> di
         'publish': namespace,
         'subscribe': namespace,
     }
-    if remote_nodes:
-        client['remote_nodes'] = True
     return {'clients': [client]}
 
 
@@ -73,7 +67,7 @@ def project_bus_section(env_file: str) -> dict | None:
     config = get_deploy_config()
     if not config.bus_client:
         return None
-    return bus_section(project_env.project_name, ensure_token(env_file), remote_nodes=config.go_remote)
+    return bus_section(project_env.project_name, ensure_token(env_file))
 
 
 def bus_environment() -> dict[str, str]:
