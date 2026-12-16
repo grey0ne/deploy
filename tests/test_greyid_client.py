@@ -41,7 +41,7 @@ class FakeGreyID(BaseHTTPRequestHandler):
         if self.path != '/api/clients':
             return self._send(404, {'error': 'not_found'})
         if body['client_id'] in FakeGreyID.existing:
-            return self._send(409, {'error': 'client_exists', 'error_description': 'exists'})
+            return self._send(409, {'error': 'client_exists', 'message': 'exists'})
         FakeGreyID.existing.add(body['client_id'])
         self._send(201, {'client_id': body['client_id'], 'client_secret': 'secret-' + body['client_id']})
 

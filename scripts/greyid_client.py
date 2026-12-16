@@ -64,7 +64,7 @@ def client_request(project_name: str, domain: str, config: GreyIDConfig, name: s
 def post_client(api_url: str, token: str, payload: dict | None, timeout: float = 30,
                 path: str = '/api/clients') -> tuple[int, dict]:
     """POST to the admin API (default: create a client); the JSON answer also for error statuses
-    (their error_description)."""
+    (their message: error_description of the older answers, message of go_utils apix)."""
     request = urllib.request.Request(
         api_url.rstrip('/') + path,
         data=json.dumps(payload if payload is not None else {}).encode(),
@@ -115,7 +115,7 @@ def ensure_client(
         save('GREYID_CLIENT_SECRET', str(body['client_secret']), create=True)
         return Result(True, f'Grey ID client {project_name} created (redirect URIs: '
                             f'{", ".join(payload["redirect_uris"])}); GREYID_CLIENT_ID and GREYID_CLIENT_SECRET written to {env_name}')
-    description = body.get('error_description') or body.get('error') or 'no details'
+    description = body.get('error_description') or body.get('message') or body.get('error') or 'no details'
     if status == 409:
         raise GreyIDClientError(
             f'The Grey ID client {project_name} already exists and its secret cannot be read back: '
@@ -144,7 +144,7 @@ def rotate_secret(*, client_id: str, token: str, api_url: str, save=save_env_opt
         save('GREYID_CLIENT_ID', client_id, create=True)
         save('GREYID_CLIENT_SECRET', str(body['client_secret']), create=True)
         return Result(True, f'A new secret of the Grey ID client {client_id} is in {env_name} (the old one no longer works)')
-    description = body.get('error_description') or body.get('error') or 'no details'
+    description = body.get('error_description') or body.get('message') or body.get('error') or 'no details'
     if status == 404:
         raise GreyIDClientError(f'There is no Grey ID client {client_id}: create it without --rotate')
     raise _api_error(status, description)
