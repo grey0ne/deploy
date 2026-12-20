@@ -167,8 +167,8 @@ COMMANDS: tuple[Command, ...] = (
             '--rotate: a new secret of the existing client (deployprod then)',
             'scripts.greyid_client:greyidclient', group='Production', env='prod',
             creates_prod_env=True),
-    command('spaces', "The project's DigitalOcean Spaces buckets (the S3_*_BUCKET values of env.prod, private) and its "
-            'access key limited to them when env.prod has no S3_ACCESS_KEY_ID; writes S3_ACCESS_KEY_ID/S3_SECRET_KEY '
+    command('spaces', "The project's DigitalOcean Spaces buckets (deploy.json s3, <PROJECT_NAME>-<name>, private) and "
+            'its access key limited to them when env.prod has no S3_ACCESS_KEY_ID; writes S3_ACCESS_KEY_ID/S3_SECRET_KEY '
             'into env.prod (also run by initinfra)', 'scripts.spaces:spaces', group='Production', env='prod',
             takes_args=False),
     command('logrotation', 'Log size limits of the production server: journald, logrotate (btmp, wtmp), Docker '
