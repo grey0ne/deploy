@@ -85,7 +85,11 @@ COMMANDS: tuple[Command, ...] = (
     command('greyiddevclient', "The dev OAuth client at Grey ID (PROJECT_NAME_dev on the dev domain, redirect URIs from "
             'deploy.json greyid) when env.dev has no GREYID_CLIENT_SECRET; writes GREYID_CLIENT_ID/SECRET into env.dev '
             '(never prints the secret); --rotate: a new secret of the existing client', 'scripts.greyid_client:greyiddevclient'),
-    command('test', 'Tests in each backend container (pytest, go test ./...)', f'{DEV}:test', compose=True),
+    command('test', 'Tests in each backend container (pytest, go test ./...) against the project\'s test database '
+            '<name>_test in the shared dev Postgres: pc test [args, e.g. ./internal/web -run TestX]', f'{DEV}:test', compose=True),
+    command('testdb', 'Print TEST_DATABASE_URL of the project\'s test database <name>_test for tests on the host '
+            '(created when missing): TEST_DATABASE_URL=$(pc testdb) go -C go_backend test ./...', f'{DEV}:testdb',
+            takes_args=False),
     command('e2e', 'Browser tests of e2e/ (Playwright in its container, the dev certificates trusted there; '
             'e2e/prepare.sh first): pc e2e [playwright test args]; E2E_BASE_URL (default https://PROJECT_DOMAIN)',
             'scripts.e2e:e2e'),

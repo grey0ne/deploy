@@ -202,7 +202,7 @@ The Go Dockerfiles are generated into `deploy/compose/generated/Dockerfile.go{de
 context `go_backend/`). Dev: the source is mounted at `/app/src` and rebuilt by `air` on every
 change, the module and build caches live in the `<name>-go-mod` / `<name>-go-cache` volumes.
 Production: a static binary (`CGO_ENABLED=0`) on Alpine with CA certificates and time zones.
-`pc test` runs `go test ./...`, `pc go <args>` runs the binary in dev and `pc execprod <args>` in the
+`pc test` runs `go test ./...` (see *Tests*), `pc go <args>` runs the binary in dev and `pc execprod <args>` in the
 production image.
 
 `nextjs`:
@@ -357,7 +357,9 @@ and `dev-minio` on `devnet` (compose project `devshared`, `pc shared <compose ar
 `dev-postgres-data` / `dev-minio-data`). `pc up` starts the ones `deploy.json` `dev` enables and
 creates the project's accounts when missing, as the superuser (`scripts/dev_shared.py`):
 
-- Postgres: the role `<name>` with the password `<name>` and the database `<name>` it owns;
+- Postgres: the role `<name>` with the password `<name>` and the databases it owns: `<name>` (the
+  dev data) and `<name>_test` (the tests', see *Tests*); the container's port is published on
+  `127.0.0.1:55432` only, for tests run on the host;
 - MinIO: the user `<name>_minio` (secret `<name>_minio`) allowed only on the buckets `<name>-*`, and
   the buckets of `deploy.json` `s3` (and those env.dev still names, `S3_*_BUCKET=<name>-…`), like
   `pc spaces` does in production.
@@ -367,6 +369,26 @@ env.dev: `DATABASE_HOST=dev-postgres` (+ `DATABASE_USER`/`DATABASE_PASSWORD`/`DA
 `http://<name>-minio:9000` get those two lines rewritten by `pc up`; their former containers are
 removed (`--remove-orphans`), their volumes `<name>-postgres-data` / `<name>-minio-data` stay
 (`docker volume rm` them once unneeded): the shared accounts start empty.
+
+### Tests
+
+The same in every project: tests that need Postgres use the project's own test database
+`<name>_test` in the shared dev Postgres (owner: the role `<name>`, made with its dev database by
+`pc up`, `pc test` and `pc testdb`), never the dev data and never a container of their own.
+The test code reads it from `TEST_DATABASE_URL` (Go: go_utils `dbtest`, a schema per test, dropped
+when it ends; without the variable the database tests are skipped).
+
+```bash
+pc test                                   # every backend in its dev container
+pc test ./internal/web -run TestImport    # Go: packages and flags instead of ./...
+TEST_DATABASE_URL=$(pc testdb) go -C go_backend test ./...   # on the host, from the project root
+```
+
+`pc test` passes `TEST_DATABASE_URL=postgres://<name>:<name>@dev-postgres:5432/<name>_test` and,
+for Go, `GOWORK=off` (a local `go.work` names sibling checkouts the container does not mount).
+`pc testdb` starts the shared Postgres when needed and prints
+`postgres://<name>:<name>@localhost:55432/<name>_test?sslmode=disable` (only the URL on stdout).
+A project's README and CLAUDE.md point here instead of describing a database of their own.
 
 ### Frontend ↔ backend
 
@@ -396,7 +418,8 @@ Development:
 | `logs`, `ps`, `run`, `exec`, `build`, `restart`, `stop`, `down`, `pull` | docker compose with the generated dev compose file (`cli.COMPOSE_SUBCOMMANDS`). Only these: an unknown command is an error, never passed to docker compose. |
 | `rebuild` | Rebuild images of all enabled components and restart. For Next.js it **deletes `package-lock.json`** and `node_modules` and runs `npm install`; to keep the lock file use `pc build <component>` and `pc run --rm -T nextjs npm ci`. |
 | `migrate` | Django `migrate` and/or `fastapi.migrate_command`. |
-| `test` | `pytest` in each enabled backend container. |
+| `test [args]` | The tests of each enabled backend in its dev container (`pytest`, `go test ./...`; arguments replace Go's `./...` or follow `pytest`) against `<name>_test` (see *Tests*). |
+| `testdb` | Creates `<name>_test` when missing and prints its URL for tests on the host: `TEST_DATABASE_URL=$(pc testdb) go -C go_backend test ./...`. |
 | `generatetypes` | OpenAPI types from `nextjs.backend` into `nextjs_frontend/api/apiTypes.ts`. |
 | `sh <service>` | bash in a running container. |
 | `tmux` | tmux session with the logs of the balancer and every component. |

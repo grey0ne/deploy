@@ -218,12 +218,14 @@ def dev_spa_service(config: DeployConfig) -> dict:
 
 # Dev Postgres and MinIO are shared by every project (like the balancer): one container each on
 # devnet, compose project `devshared` (build_dev_shared_compose). `pc up` provisions the project's
-# own role + database and MinIO user (scripts/dev_shared.py); the containers only get the
+# own role + databases (`<name>`, `<name>_test`) and MinIO user (scripts/dev_shared.py); the containers only get the
 # superusers. Dev-only credentials, never used in production.
 DEV_SHARED_PROJECT = 'devshared'
 DEV_POSTGRES_HOST = 'dev-postgres'
 DEV_POSTGRES_SUPERUSER = 'postgres'
 DEV_POSTGRES_SUPERPASSWORD = 'devpostgres'
+# Published on the loopback only, for tests run on the host (`go test` with TEST_DATABASE_URL)
+DEV_POSTGRES_HOST_PORT = 55432
 DEV_MINIO_HOST = 'dev-minio'
 DEV_MINIO_ROOT_USER = 'devminio'
 DEV_MINIO_ROOT_PASSWORD = 'devminio-secret'
@@ -242,6 +244,7 @@ def build_dev_shared_compose() -> dict:
                     'POSTGRES_PASSWORD': DEV_POSTGRES_SUPERPASSWORD,
                 },
                 'volumes': ['postgres-data:/var/lib/postgresql/data'],
+                'ports': [f'127.0.0.1:{DEV_POSTGRES_HOST_PORT}:5432'],
                 'networks': ['devnet'],
                 'restart': 'unless-stopped',
             },

@@ -11,7 +11,7 @@ from scripts.deploy_config import get_deploy_config
 from scripts.dev_balancer import (
     dev_proxy_is_newer, ensure_dev_balancer, generate_dev_certs, running_dev_proxy_image, update_dev_proxy,
 )
-from scripts.dev_shared import ensure_dev_shared, shared_compose
+from scripts.dev_shared import ensure_dev_shared, ensure_test_database, shared_compose, test_database_url
 from scripts.errors import UsageError
 from scripts.paths import BACKUP_DIR, BASE_ENV_FILE, DEV_ENV_FILE, GENERATED_COMPOSE_DIR, PROJECT_DIR
 from scripts.printing import print_status, print_warning
@@ -197,10 +197,32 @@ def load_fixtures(args: list[str]) -> None:
         print_warning(f'Fixtures not loaded by {", ".join(missing)}: not implemented ({hints})')
 
 
-def test(_args: list[str]) -> None:
+def test_command(backend: str, args: Sequence[str]) -> tuple[str, ...]:
+    """The backend's test command; arguments replace Go's default `./...` (packages, -run, -v)."""
+    if args and backend == 'go':
+        return ('go', 'test', *args)
+    return (*TEST_COMMANDS[backend], *args)
+
+
+def test(args: list[str]) -> None:
+    """The tests of every backend in its dev container, against the project's own test database
+    `<name>_test` in the shared dev Postgres (TEST_DATABASE_URL), never its dev data."""
     config = get_deploy_config()
+    env: list[str] = []
+    if config.postgres_enabled:
+        ensure_dev_shared(config)  # the test database of a project provisioned before it existed
+        env = ['-e', f'TEST_DATABASE_URL={test_database_url(project_env.project_name)}']
     for backend in config.backends:
-        run(dev_compose('run', '--rm', backend, *TEST_COMMANDS[backend]))
+        # A developer's go.work names sibling checkouts the container does not mount (never committed)
+        workspace = ['-e', 'GOWORK=off'] if backend == 'go' else []
+        run(dev_compose('run', '--rm', *env, *workspace, backend, *test_command(backend, args)))
+
+
+def testdb() -> None:
+    """TEST_DATABASE_URL for tests on the host: `TEST_DATABASE_URL=$(pc testdb) go -C go_backend test ./...`."""
+    if not get_deploy_config().postgres_enabled:
+        raise UsageError('deploy.json dev.postgres is off: the project has no dev Postgres')
+    print(ensure_test_database())
 
 
 def go(args: list[str]) -> None:

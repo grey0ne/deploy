@@ -182,13 +182,18 @@ class GoDevCommandTest(unittest.TestCase):
     def test_migrate_and_test(self) -> None:
         config = DeployConfig(go=GoConfig(enabled=True, migrate_command='app migrate'), default_backend='go')
         with mock.patch.object(dev_commands, 'get_deploy_config', return_value=config), \
+                mock.patch.object(dev_commands, 'ensure_dev_shared') as shared, \
                 mock.patch.object(dev_commands, 'run') as run:
             dev_commands.migrate([])
             dev_commands.test([])
+            dev_commands.test(['./internal/web', '-run', 'TestX'])
+        shared.assert_called_with(config)  # the test database exists before the tests run
         commands = [call.args[0][call.args[0].index('--rm') + 1:] for call in run.call_args_list]
+        env = ['-e', 'TEST_DATABASE_URL=postgres://demo:demo@dev-postgres:5432/demo_test?sslmode=disable', '-e', 'GOWORK=off']
         self.assertEqual(commands, [
             ['go', 'sh', '-c', 'go run ./cmd/server migrate'],
-            ['go', 'go', 'test', './...'],
+            [*env, 'go', 'go', 'test', './...'],
+            [*env, 'go', 'go', 'test', './internal/web', '-run', 'TestX'],
         ])
 
 

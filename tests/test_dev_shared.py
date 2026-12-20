@@ -23,6 +23,9 @@ class SharedComposeTest(unittest.TestCase):
         self.assertEqual(compose['services']['postgres']['container_name'], 'dev-postgres')
         self.assertEqual(compose['services']['minio']['container_name'], 'dev-minio')
         self.assertEqual(compose['volumes']['postgres-data']['name'], 'dev-postgres-data')
+        # Reachable from the host for tests, on the loopback only
+        self.assertEqual(compose['services']['postgres']['ports'], ['127.0.0.1:55432:5432'])
+        self.assertNotIn('ports', compose['services']['minio'])
         # Only the superusers: the projects' accounts are provisioned by `pc up`.
         self.assertNotIn('POSTGRES_DB', compose['services']['postgres']['environment'])
 
@@ -33,7 +36,16 @@ class ProvisionTest(unittest.TestCase):
         self.assertIn('CREATE ROLE "my""app" LOGIN PASSWORD', sql)
         self.assertIn("WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'my\"app')", sql)
         self.assertIn('CREATE DATABASE "my""app" OWNER "my""app"', sql)
-        self.assertEqual(sql.count('\\gexec'), 2)
+        # The tests' database, owned by the same role
+        self.assertIn('CREATE DATABASE "my""app_test" OWNER "my""app"', sql)
+        self.assertIn("WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'my\"app_test')", sql)
+        self.assertEqual(sql.count('\\gexec'), 3)
+
+    def test_test_database_url(self) -> None:
+        self.assertEqual(dev_shared.test_database_url('demo'),
+                         'postgres://demo:demo@dev-postgres:5432/demo_test?sslmode=disable')
+        self.assertEqual(dev_shared.test_database_url('demo', host=True),
+                         'postgres://demo:demo@localhost:55432/demo_test?sslmode=disable')
 
     def test_minio_policy_covers_only_own_buckets(self) -> None:
         policy = dev_shared.minio_policy('demo')
@@ -59,6 +71,15 @@ class EnvDevTest(unittest.TestCase):
         self.addCleanup(os.unlink, f.name)
         self.assertEqual(dev_shared.dev_buckets('demo', f.name), ['demo-media', 'demo-backups'])
         self.assertEqual(dev_shared.dev_buckets('demo', f.name + '.missing'), [])
+
+
+class TestCommandTest(unittest.TestCase):
+    def test_arguments_replace_the_go_default(self) -> None:
+        from scripts import dev_commands
+        self.assertEqual(dev_commands.test_command('go', []), ('go', 'test', './...'))
+        self.assertEqual(dev_commands.test_command('go', ['./internal/web', '-run', 'TestX']),
+                         ('go', 'test', './internal/web', '-run', 'TestX'))
+        self.assertEqual(dev_commands.test_command('fastapi', ['-k', 'auth']), ('pytest', '-k', 'auth'))
 
 
 if __name__ == '__main__':

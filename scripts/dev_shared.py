@@ -3,7 +3,9 @@
 `pc up` starts the ones the project needs (deploy.json `dev.postgres` / `dev.minio`) and provisions
 the project's own account, idempotently, as the superuser:
 
-- Postgres: the role `<name>` (password `<name>`) and the database `<name>` it owns;
+- Postgres: the role `<name>` (password `<name>`) and the databases it owns: `<name>` (the dev data)
+  and `<name>_test` (the tests': `pc test` passes it as TEST_DATABASE_URL; on the host it is
+  `test_database_url(name, host=True)`, the container's port published on 127.0.0.1);
 - MinIO: the user `<name>_minio` (secret `<name>_minio`) with a policy over the buckets `<name>-*`,
   and the buckets of deploy.json `s3` (and those env.dev still names, `S3_*_BUCKET=<name>-…`), like
   `pc spaces` in production.
@@ -16,6 +18,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import time
 
 from scripts.compose.services import (
@@ -25,6 +28,7 @@ from scripts.compose.services import (
     DEV_MINIO_ROOT_PASSWORD,
     DEV_MINIO_ROOT_USER,
     DEV_POSTGRES_HOST,
+    DEV_POSTGRES_HOST_PORT,
     DEV_POSTGRES_SUPERUSER,
 )
 from scripts.constants import project_env
@@ -69,15 +73,30 @@ def quote_literal(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
 
 
+def test_database(name: str) -> str:
+    """The database of the project's tests, apart from its dev data."""
+    return f'{name}_test'
+
+
+def test_database_url(name: str, host: bool = False) -> str:
+    """TEST_DATABASE_URL of the project: from its dev containers, or from the host (host=True)."""
+    address = f'localhost:{DEV_POSTGRES_HOST_PORT}' if host else f'{DEV_POSTGRES_HOST}:5432'
+    return f'postgres://{name}:{name}@{address}/{test_database(name)}?sslmode=disable'
+
+
 def postgres_provision_sql(name: str) -> str:
-    """The project's role and database, created only when missing (psql: \\gexec)."""
+    """The project's role and its databases (dev data, tests), created only when missing (psql: \\gexec)."""
     role, password = quote_ident(name), quote_literal(name)
-    return (
+    sql = (
         f"SELECT 'CREATE ROLE {role} LOGIN PASSWORD ' || {quote_literal(password)}\n"
         f"WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = {quote_literal(name)}) \\gexec\n"
-        f"SELECT {quote_literal(f'CREATE DATABASE {role} OWNER {role}')}\n"
-        f"WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = {quote_literal(name)}) \\gexec\n"
     )
+    for database in (name, test_database(name)):
+        sql += (
+            f"SELECT {quote_literal(f'CREATE DATABASE {quote_ident(database)} OWNER {role}')}\n"
+            f"WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = {quote_literal(database)}) \\gexec\n"
+        )
+    return sql
 
 
 def ensure_postgres_account(name: str) -> None:
@@ -169,6 +188,18 @@ def migrate_env_dev(name: str) -> None:
     for key, value in env_dev_updates(name).items():
         print_status(f'env.dev: {key}={value} (the shared dev container)')
         save_env_option(key, value, DEV_ENV_FILE)
+
+
+def ensure_test_database() -> str:
+    """Starts the shared dev Postgres and provisions the project (with its test database) like
+    `pc up`; returns TEST_DATABASE_URL for tests run on the host. Writes only the URL to stdout."""
+    from scripts.compose.renderer import render_dev_shared_compose
+
+    render_dev_shared_compose()
+    subprocess.run(shared_compose('up', '-d', 'postgres'), check=True, stdout=sys.stderr)
+    name = project_env.project_name
+    ensure_postgres_account(name)
+    return test_database_url(name, host=True)
 
 
 def ensure_dev_shared(config: DeployConfig) -> None:
