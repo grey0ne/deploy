@@ -151,6 +151,11 @@ class GoDockerfileTest(unittest.TestCase):
             self.assertEqual(sorted(os.listdir(directory)), [
                 'Dockerfile.godev', 'Dockerfile.godev.dockerignore', 'Dockerfile.goprod', 'Dockerfile.goprod.dockerignore',
             ])
+            # a developer's local go.work (use ../../go_utils) never reaches the image
+            with open(os.path.join(directory, 'Dockerfile.goprod.dockerignore'), encoding='utf-8') as f:
+                ignored = f.read().splitlines()
+            self.assertIn('go.work', ignored)
+            self.assertIn('go.work.sum', ignored)
 
 
 class GoProxyTest(unittest.TestCase):

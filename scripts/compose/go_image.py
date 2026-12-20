@@ -33,7 +33,9 @@ SPA_OUT_DIR = '/out'
 DEV_DOCKERFILE = os.path.join(GENERATED_DIR, 'Dockerfile.godev')
 PROD_DOCKERFILE = os.path.join(GENERATED_DIR, 'Dockerfile.goprod')
 
-_IGNORED = ('**/.git', '**/tmp', '**/*.test', '**/.DS_Store')
+# go.work / go.work.sum: a developer's local workspace (e.g. use ../../go_utils, gitignored); in the
+# image it would point at modules outside the build context and fail `go mod download`.
+_IGNORED = ('**/.git', '**/tmp', '**/*.test', '**/.DS_Store', 'go.work', 'go.work.sum')
 
 
 def air_command(go: GoConfig) -> list[str]:
