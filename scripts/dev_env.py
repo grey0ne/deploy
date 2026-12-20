@@ -65,7 +65,8 @@ def default_env_dev(base: dict[str, str], deploy: dict) -> str:
             f'DATABASE_NAME={name}',
             'DATABASE_SSLMODE=disable',
         ]
-    if _enabled(dev.get('minio'), django):
+    # A project with deploy.json s3 gets its buckets and the dev MinIO from the compose file.
+    if _enabled(dev.get('minio'), django) and 's3' not in deploy:
         lines += [
             '',
             '# Shared dev MinIO (pc up creates the user, with access to the buckets <name>-*)',

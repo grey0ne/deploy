@@ -470,10 +470,24 @@ def prod_container_service(container: ContainerConfig) -> dict:
     return {container_host(container): service}
 
 
-def _with_container_urls(service: dict, config: DeployConfig) -> dict:
+def s3_environment(config: DeployConfig, dev: bool) -> dict[str, str]:
+    """deploy.json ``s3``: the bucket of each ``S3_*_BUCKET``; in dev also the shared MinIO and the
+    project's account there (``pc up`` makes it). In production the endpoint is the default of the
+    backends (go_utils blobx: Spaces ams3) and the keys are env.prod's (``pc spaces``)."""
+    if not config.s3_buckets:
+        return {}
+    env = {b.env: b.dev_bucket if dev else b.prod_bucket for b in config.s3_buckets}
+    if dev and config.minio_enabled:
+        key = f'{project_env.project_name}_minio'
+        env |= {'S3_ENDPOINT_URL': DEV_MINIO_ENDPOINT, 'S3_ACCESS_KEY_ID': key, 'S3_SECRET_KEY': key}
+    return env
+
+
+def _with_container_urls(service: dict, config: DeployConfig, dev: bool) -> dict:
     urls = container_url_environment(config)
     if config.bus_enabled:
         urls = {**urls, **bus_environment()}
+    urls = {**urls, **s3_environment(config, dev)}
     if urls:
         service['environment'] = {**service.get('environment', {}), **urls}
     return service
@@ -509,7 +523,7 @@ def build_dev_compose(config: DeployConfig) -> dict:
     _build_dev_optional_services(config, services)
     for key in list(services):
         if key in config.backends or key == 'celery':
-            _with_container_urls(services[key], config)
+            _with_container_urls(services[key], config, dev=True)
     for container in config.containers:
         services[container.name] = dev_container_service(container)
 
@@ -578,7 +592,7 @@ def build_prod_compose(
     name = project_env.project_name
     for backend in (*config.backends, 'celery'):
         if f'{name}-{backend}' in services:
-            _with_container_urls(services[f'{name}-{backend}'], config)
+            _with_container_urls(services[f'{name}-{backend}'], config, dev=False)
     for container in config.containers:
         services.update(prod_container_service(container))
 

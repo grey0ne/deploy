@@ -1,9 +1,11 @@
 """``spaces`` (also run by initinfra): the project's DigitalOcean Spaces buckets and access key.
 
-The buckets of a project are the values of its ``S3_*_BUCKET`` variables in env.prod (e.g.
+The buckets of a project are those of deploy.json ``s3.buckets`` (``"media"``: ``PROJECT_NAME-media``),
+and the values of ``S3_*_BUCKET`` variables an older env.prod still has (e.g.
 ``S3_MEDIA_BUCKET=money-media``); each must start with ``PROJECT_NAME-``, so a project never touches
-another one's buckets. The region comes from ``S3_ENDPOINT_URL``
-(``https://<region>.digitaloceanspaces.com``).
+another one's buckets (a ``prod_bucket`` of another name is used, never managed, here). The region
+comes from ``S3_ENDPOINT_URL`` when env.prod sets one (``https://<region>.digitaloceanspaces.com``),
+else it is the default of the backends (``DEFAULT_ENDPOINT``, go_utils blobx).
 
 The DigitalOcean API manages Spaces access keys (``/v2/spaces/keys``, ``DO_TOKEN``) but not
 buckets: those are created through the S3 API. So a temporary full-access key
@@ -35,6 +37,8 @@ DO_API_URL = 'https://api.digitalocean.com'
 TEMP_KEY_PREFIX = 'deploy-tmp-'
 BUCKET_VARIABLE = re.compile(r'^S3_[A-Z0-9_]*BUCKET$')
 BUCKET_NAME = re.compile(r'^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$')
+# The endpoint of the backends' buckets when env.prod names none (go_utils blobx.DefaultEndpoint).
+DEFAULT_ENDPOINT = 'https://ams3.digitaloceanspaces.com'
 SPACES_ENDPOINT = re.compile(r'^https://([a-z0-9]+)\.digitaloceanspaces\.com/?$')
 EMPTY_SHA256 = hashlib.sha256(b'').hexdigest()
 # A new key may take a few seconds to work in the S3 API.
@@ -51,9 +55,10 @@ class Result:
     key_created: bool = False
 
 
-def project_buckets(project_name: str, prod_env: dict[str, str]) -> list[str]:
-    """The bucket names of the S3_*_BUCKET variables (sorted, without duplicates)."""
-    names = sorted({v.strip() for k, v in prod_env.items() if BUCKET_VARIABLE.match(k) and v.strip()})
+def project_buckets(project_name: str, prod_env: dict[str, str], configured: tuple[str, ...] = ()) -> list[str]:
+    """The bucket names of deploy.json (``configured``) and of the S3_*_BUCKET variables (sorted,
+    without duplicates)."""
+    names = sorted({*configured, *(v.strip() for k, v in prod_env.items() if BUCKET_VARIABLE.match(k) and v.strip())})
     for name in names:
         if not BUCKET_NAME.match(name) or '--' in name:
             raise SpacesError(f'Invalid bucket name {name!r}: 3–63 lowercase letters, digits and hyphens')
@@ -245,6 +250,8 @@ def ensure_spaces(
     project_name: str,
     prod_env: dict[str, str],
     token: str,
+    configured: tuple[str, ...] = (),
+    foreign: tuple[str, ...] = (),
     api_url: str = DO_API_URL,
     s3_endpoint: str | None = None,
     save: Callable[..., None],
@@ -254,16 +261,18 @@ def ensure_spaces(
     """Create the missing buckets and, without S3 credentials in env.prod, the project's key.
     Every step is reported as it happens (secrets never)."""
     result = Result()
-    buckets = project_buckets(project_name, prod_env)
+    for bucket in foreign:
+        report(f'{bucket} (deploy.json prod_bucket) is not named after {project_name}: used as it is, never managed here')
+    buckets = project_buckets(project_name, prod_env, configured)
     if not buckets:
-        report('No S3_*_BUCKET in env.prod: no Spaces buckets to set up')
+        report('No buckets in deploy.json s3 (nor S3_*_BUCKET in env.prod): no Spaces buckets to set up')
         return result
     if not token:
         raise SpacesError('DO_TOKEN is not set (expected in ~/environment/env.deploy)')
-    region = spaces_region(prod_env.get('S3_ENDPOINT_URL', ''))
+    region = spaces_region(prod_env.get('S3_ENDPOINT_URL', '').strip() or DEFAULT_ENDPOINT)
     endpoint = s3_endpoint or f'https://{region}.digitaloceanspaces.com'
     keys = SpacesKeys(token, api_url)
-    report(f'Spaces of {project_name}: buckets {", ".join(buckets)} in {region} (from the S3_*_BUCKET variables of env.prod)')
+    report(f'Spaces of {project_name}: buckets {", ".join(buckets)} in {region} (deploy.json s3)')
 
     temp_name = f'{TEMP_KEY_PREFIX}{project_name}'
     report(f'1. Temporary full-access key {temp_name} (buckets are created through the S3 API)')
@@ -325,13 +334,18 @@ def ensure_spaces(
 def ensure_project_spaces(report: Callable[[str], None] = print) -> Result:
     """ensure_spaces for the current project (env files already loaded by dc)."""
     from scripts.constants import project_env
+    from scripts.deploy_config import get_deploy_config
     from scripts.env_files import parse_env_file
     from scripts.helpers import save_env_option
     from scripts.paths import PROD_ENV_FILE
+    name = project_env.project_name
+    buckets = [b.prod_bucket for b in get_deploy_config().s3_buckets]
     return ensure_spaces(
-        project_name=project_env.project_name,
+        project_name=name,
         prod_env=parse_env_file(PROD_ENV_FILE) if os.path.exists(PROD_ENV_FILE) else {},
         token=project_env.do_token or '',
+        configured=tuple(b for b in buckets if b.startswith(f'{name}-')),
+        foreign=tuple(b for b in buckets if not b.startswith(f'{name}-')),
         save=save_env_option,
         report=report,
     )

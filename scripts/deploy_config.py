@@ -238,6 +238,21 @@ class GreyIDConfig:
     redirect_paths: tuple[str, ...] = DEFAULT_GREYID_REDIRECT_PATHS
 
 
+# A bucket of deploy.json ``s3.buckets``: ``name`` (``media``) gives the bucket ``PROJECT_NAME-name`` and its
+# variable ``S3_NAME_BUCKET`` handed to the backends; ``prod_bucket`` keeps an older production bucket
+# of another name.
+@dataclass(frozen=True)
+class S3Bucket:
+    name: str
+    env: str
+    dev_bucket: str
+    prod_bucket: str
+
+
+S3_BUCKET_SUFFIX = re.compile(r'^[a-z0-9][a-z0-9-]{0,40}[a-z0-9]$|^[a-z0-9]$')
+S3_BUCKET_NAME = re.compile(r'^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$')
+
+
 @dataclass
 class DeployConfig:
     django: DjangoConfig = field(default_factory=DjangoConfig)
@@ -253,6 +268,9 @@ class DeployConfig:
     containers: tuple[ContainerConfig, ...] = ()
     postgres_enabled: bool = True
     minio_enabled: bool = True
+    # The project's S3 buckets (deploy.json ``s3.buckets``): created by ``pc up`` (dev MinIO) and
+    # ``pc spaces`` (production), their names handed to the backends.
+    s3_buckets: tuple[S3Bucket, ...] = ()
     max_body_size: str = DEFAULT_MAX_BODY_SIZE
     # Connections the project's role may hold in the shared production cluster (CONNECTION LIMIT,
     # set by `pc dbuser`; -1: no limit), so one project cannot take every slot of its neighbours.
@@ -777,6 +795,42 @@ def _parse_bus(data: dict) -> tuple[bool, BusBrowserConfig | None]:
     return enabled, BusBrowserConfig(path=path, public=tuple(public), auth=auth)
 
 
+def _parse_s3(data: dict, project_name: str) -> tuple[S3Bucket, ...]:
+    """``s3``: ``buckets``, a list of names (``"media"``) or objects ``{"name", "prod_bucket"}``."""
+    section = data.get('s3')
+    if section is None:
+        return ()
+    if not isinstance(section, dict):
+        raise DeployConfigError('deploy.json field "s3" must be an object')
+    unknown = set(section) - {'buckets'}
+    if unknown:
+        raise DeployConfigError(f'deploy.json field "s3" has unknown keys: {", ".join(sorted(unknown))}')
+    entries = section.get('buckets', [])
+    if not isinstance(entries, list) or not entries:
+        raise DeployConfigError('deploy.json field "s3.buckets" must be a non-empty list like ["media"]')
+    buckets: list[S3Bucket] = []
+    for entry in entries:
+        if isinstance(entry, str):
+            entry = {'name': entry}
+        if not isinstance(entry, dict) or set(entry) - {'name', 'prod_bucket'}:
+            raise DeployConfigError(
+                f'deploy.json "s3.buckets" entries are names or {{"name", "prod_bucket"}} objects, got: {entry!r}')
+        name = entry.get('name')
+        if not isinstance(name, str) or not S3_BUCKET_SUFFIX.match(name) or '--' in name:
+            raise DeployConfigError(f'deploy.json "s3.buckets" name must be lowercase letters, digits and hyphens, got: {name!r}')
+        dev_bucket = f'{project_name}-{name}'
+        if not S3_BUCKET_NAME.match(dev_bucket):
+            raise DeployConfigError(f'deploy.json "s3.buckets": the bucket {dev_bucket!r} is not a valid bucket name')
+        prod_bucket = entry.get('prod_bucket', dev_bucket)
+        if not isinstance(prod_bucket, str) or not S3_BUCKET_NAME.match(prod_bucket) or '--' in prod_bucket:
+            raise DeployConfigError(f'deploy.json "s3.buckets" prod_bucket must be a bucket name, got: {prod_bucket!r}')
+        env = f'S3_{name.upper().replace("-", "_")}_BUCKET'
+        if any(b.env == env for b in buckets):
+            raise DeployConfigError(f'deploy.json "s3.buckets" names {name!r} twice')
+        buckets.append(S3Bucket(name=name, env=env, dev_bucket=dev_bucket, prod_bucket=prod_bucket))
+    return tuple(buckets)
+
+
 def _parse_greyid(data: dict) -> GreyIDConfig:
     """``greyid``: ``enabled`` (bool) and ``redirect_paths`` (absolute paths)."""
     section = data.get('greyid', {})
@@ -907,7 +961,9 @@ def load_deploy_config() -> DeployConfig:
         default_backend = backends[0]
 
     bus_enabled, bus_browser = _parse_bus(data)
-    # Local postgres/minio default to the Django setup; FastAPI-only projects opt in.
+    s3_buckets = _parse_s3(data, project_env.project_name)
+    # Local postgres/minio default to the Django setup (minio also to deploy.json s3); FastAPI-only
+    # projects opt in.
     config = DeployConfig(
         django=django,
         fastapi=fastapi,
@@ -919,7 +975,8 @@ def load_deploy_config() -> DeployConfig:
         centrifugo_enabled=_service_enabled(data, 'centrifugo', DEFAULT_SERVICES['centrifugo']),
         containers=_parse_containers(data),
         postgres_enabled=_dev_enabled(data, 'postgres', django.enabled),
-        minio_enabled=_dev_enabled(data, 'minio', django.enabled),
+        minio_enabled=_dev_enabled(data, 'minio', django.enabled or bool(s3_buckets)),
+        s3_buckets=s3_buckets,
         max_body_size=_parse_max_body_size(data),
         database_connection_limit=_parse_database(data),
         greyid=_parse_greyid(data),

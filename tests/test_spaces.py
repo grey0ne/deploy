@@ -178,21 +178,32 @@ class EnsureSpacesTest(unittest.TestCase):
         cls.server.server_close()
 
     def setUp(self) -> None:
-        FakeDO.keys, FakeDO.buckets, FakeDO.log, FakeDO.inactive_requests = {}, {}, [], 0
+        FakeDO.keys, FakeDO.buckets, FakeDO.log, FakeDO.inactive_requests, FakeDO.counter = {}, {}, [], 0, 0
         self.saved: dict[str, str] = {}
         self.slept = 0.0
         self.reported: list[str] = []
 
-    def ensure(self, prod_env: dict[str, str], token: str = TOKEN):
+    def ensure(self, prod_env: dict[str, str], token: str = TOKEN, endpoint: bool = True, **kwargs):
         def save(key: str, value: str, create: bool = False) -> None:
             self.assertTrue(create)
             self.saved[key] = value
 
         def sleep(seconds: float) -> None:
             self.slept += seconds
-        env = {'S3_ENDPOINT_URL': 'https://ams3.digitaloceanspaces.com', **prod_env}
+        env = {'S3_ENDPOINT_URL': 'https://ams3.digitaloceanspaces.com', **prod_env} if endpoint else prod_env
         return ensure_spaces(project_name='money', prod_env=env, token=token, api_url=self.url,
-                             s3_endpoint=self.url, save=save, sleep=sleep, report=self.reported.append)
+                             s3_endpoint=self.url, save=save, sleep=sleep, report=self.reported.append, **kwargs)
+
+    def test_buckets_of_deploy_json(self) -> None:
+        # deploy.json s3 names the buckets, env.prod only the secrets; the endpoint is the default
+        result = self.ensure({}, endpoint=False, configured=('money-media',), foreign=('mony-media',))
+        self.assertEqual(result.created_buckets, ['money-media'])
+        self.assertIn('mony-media (deploy.json prod_bucket) is not named after money: used as it is, never managed here',
+                      self.reported)
+        self.assertIn('Spaces of money: buckets money-media in ams3 (deploy.json s3)', self.reported)
+        self.assertNotIn('mony-media', FakeDO.buckets)
+        self.assertEqual(project_buckets('money', {'S3_MEDIA_BUCKET': 'money-media'}, ('money-media', 'money-files')),
+                         ['money-files', 'money-media'])
 
     def test_creates_buckets_and_key(self) -> None:
         FakeDO.buckets['money-static'] = 'us'
@@ -214,7 +225,7 @@ class EnsureSpacesTest(unittest.TestCase):
         # Every step is shown, in order; the secrets never.
         steps = [line for line in self.reported if not line.startswith('  ')]
         self.assertEqual(steps, [
-            'Spaces of money: buckets money-media, money-static in ams3 (from the S3_*_BUCKET variables of env.prod)',
+            'Spaces of money: buckets money-media, money-static in ams3 (deploy.json s3)',
             '1. Temporary full-access key deploy-tmp-money (buckets are created through the S3 API)',
             '2. Buckets', '3. Deleting the temporary key DOKEY1…', "4. The project's key",
         ])
@@ -261,7 +272,7 @@ class EnsureSpacesTest(unittest.TestCase):
 
     def test_skips_and_errors(self) -> None:
         self.ensure({})
-        self.assertIn('No S3_*_BUCKET', self.reported[0])
+        self.assertIn('No buckets in deploy.json s3', self.reported[0])
         with self.assertRaisesRegex(SpacesError, 'DO_TOKEN is not set'):
             self.ensure({'S3_MEDIA_BUCKET': 'money-media'}, token='')
         with self.assertRaisesRegex(SpacesError, 'spaces_key scopes'):

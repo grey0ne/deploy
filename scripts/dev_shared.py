@@ -5,7 +5,8 @@ the project's own account, idempotently, as the superuser:
 
 - Postgres: the role `<name>` (password `<name>`) and the database `<name>` it owns;
 - MinIO: the user `<name>_minio` (secret `<name>_minio`) with a policy over the buckets `<name>-*`,
-  and the buckets env.dev names (`S3_*_BUCKET=<name>-…`, like `pc spaces` in production).
+  and the buckets of deploy.json `s3` (and those env.dev still names, `S3_*_BUCKET=<name>-…`), like
+  `pc spaces` in production.
 
 The accounts keep the names and passwords of the former per-project containers, so env.dev changes
 only the hosts: `pc up` rewrites `DATABASE_HOST=<name>-postgres` and
@@ -109,7 +110,7 @@ def _mc(*args: str, stdin: str | None = None) -> str:
     return _check(['docker', 'exec', '-i', DEV_MINIO_HOST, 'mc', *args], stdin)
 
 
-def ensure_minio_account(name: str) -> None:
+def ensure_minio_account(name: str, config: DeployConfig | None = None) -> None:
     alias = ['alias', 'set', MC_ALIAS, 'http://localhost:9000', DEV_MINIO_ROOT_USER, DEV_MINIO_ROOT_PASSWORD]
     _wait(DEV_MINIO_HOST, ['docker', 'exec', DEV_MINIO_HOST, 'mc', *alias])
     policy, key = f'{name}-buckets', minio_access_key(name)
@@ -120,18 +121,19 @@ def ensure_minio_account(name: str) -> None:
     info = json.loads(_mc('admin', 'user', 'info', MC_ALIAS, key, '--json'))
     if policy not in (info.get('policyName') or '').split(','):
         _mc('admin', 'policy', 'attach', MC_ALIAS, policy, '--user', key)
-    for bucket in dev_buckets(name):
+    for bucket in dev_buckets(name, config=config):
         _mc('mb', '--ignore-existing', f'{MC_ALIAS}/{bucket}')
 
 
 BUCKET_VARIABLE = re.compile(r'^S3_[A-Z0-9_]*BUCKET$')
 
 
-def dev_buckets(name: str, env_file: str = DEV_ENV_FILE) -> list[str]:
-    """The buckets of env.dev (`S3_*_BUCKET` values) that belong to the project (`<name>-…`)."""
+def dev_buckets(name: str, env_file: str = DEV_ENV_FILE, config: DeployConfig | None = None) -> list[str]:
+    """The project's dev buckets: deploy.json ``s3.buckets``, then the ones env.dev still names
+    (`S3_*_BUCKET` values) that belong to the project (`<name>-…`)."""
+    buckets = [b.dev_bucket for b in config.s3_buckets] if config else []
     if not os.path.exists(env_file):
-        return []
-    buckets = []
+        return buckets
     with open(env_file, encoding='utf-8') as f:
         for line in f:
             key, sep, value = line.strip().removeprefix('export ').partition('=')
@@ -178,5 +180,5 @@ def ensure_dev_shared(config: DeployConfig) -> None:
     if config.postgres_enabled:
         ensure_postgres_account(name)
     if config.minio_enabled:
-        ensure_minio_account(name)
+        ensure_minio_account(name, config)
     migrate_env_dev(name)

@@ -142,6 +142,8 @@ NEXT_TELEMETRY_DISABLED=1
   an existing value.
 - Dev Postgres and MinIO are shared by all projects (`dev-postgres`, `dev-minio`); `pc up` creates
   the project's role, database and MinIO user (README: *Shared dev Postgres and MinIO*).
+- With `deploy.json` `s3` (section 4.3) the `S3_*` lines are left out: the compose file hands the
+  buckets, the dev MinIO and its account to the backends.
 - `S3_SIGNATURE_VERSION=s3v4`: current MinIO rejects writes signed with the legacy `s3` (v2)
   signature (SignatureDoesNotMatch). Older projects still have `s3` and cannot upload in dev.
 - `DJANGO_DEBUG` is parsed with `bool()`: any non-empty value, including `False`, enables
@@ -242,9 +244,23 @@ API) must be granted to the admin by DigitalOcean support or recreated under ano
 
 ### 4.3 Spaces (S3) buckets
 
-`pc spaces` (also run by `initinfra`) creates them: the buckets are the values of the
-`S3_*_BUCKET` variables of `env.prod` (each must start with `<name>-`), in the region of
-`S3_ENDPOINT_URL` (`https://ams3.digitaloceanspaces.com`). The DigitalOcean API has no bucket
+A project's buckets are configuration, not secrets: `deploy.json` names them,
+
+```json
+"s3": { "buckets": ["media", "private"] }
+```
+
+— the buckets `<name>-media`, `<name>-private` (`{"name": "media", "prod_bucket": "<older name>"}`
+keeps an older production bucket). Each reaches the backends as `S3_<NAME>_BUCKET`
+(`S3_MEDIA_BUCKET`) in dev and production; in dev with the shared MinIO's endpoint and the
+project's account there (`S3_ENDPOINT_URL`, `S3_ACCESS_KEY_ID`, `S3_SECRET_KEY`), in production
+the endpoint is the backends' default (go_utils `blobx`: `https://ams3.digitaloceanspaces.com`)
+and `env.prod` holds only the keys. Go backends read them with go_utils `blobx.ConfigFromEnv` /
+`PublicConfigFromEnv` (public objects: `public-read`).
+
+`pc spaces` (also run by `initinfra`) creates them: the buckets of `deploy.json` `s3` (and the
+values of `S3_*_BUCKET` variables an older `env.prod` still has; each must start with `<name>-`),
+in the region of `S3_ENDPOINT_URL` when `env.prod` sets one, else `ams3`. The DigitalOcean API has no bucket
 endpoint, so a temporary full-access Spaces key (`deploy-tmp-<name>`, deleted at the end, also
 after a failure) creates the missing ones through the S3 API — always private (public objects get
 `S3_ACL=public-read` per object). When `env.prod` has no `S3_ACCESS_KEY_ID` / `S3_SECRET_KEY`, it
@@ -280,8 +296,8 @@ NODE_ENV=production
 
 # DATABASE_NAME, DATABASE_USER, DATABASE_PASSWORD, DATABASE_HOST, DATABASE_PORT: written by pc dbuser
 
-S3_ACCESS_KEY_ID=…
-S3_SECRET_KEY=…
+# S3_ACCESS_KEY_ID, S3_SECRET_KEY: written by pc spaces (the buckets: deploy.json s3)
+# Django only (django_utils reads its buckets from here):
 S3_ENDPOINT_URL=https://ams3.digitaloceanspaces.com
 S3_SIGNATURE_VERSION=v4
 S3_ACL=public-read

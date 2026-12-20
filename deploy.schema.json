@@ -383,6 +383,35 @@
         }
       }
     },
+    "s3": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The project's S3 buckets: \"media\" is the bucket PROJECT_NAME-media, handed to the backends as S3_MEDIA_BUCKET (dev: also the shared MinIO and its account). pc up creates them in the dev MinIO, pc spaces in production; env.prod keeps only the keys.",
+      "required": ["buckets"],
+      "properties": {
+        "buckets": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "oneOf": [
+              { "type": "string", "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$" },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["name"],
+                "properties": {
+                  "name": { "type": "string", "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$" },
+                  "prod_bucket": {
+                    "type": "string",
+                    "description": "An older production bucket of another name, used in place of PROJECT_NAME-<name> (pc spaces manages it only when it is named PROJECT_NAME-…)."
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
     "greyid": {
       "type": "object",
       "additionalProperties": false,
