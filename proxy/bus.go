@@ -232,7 +232,8 @@ func (b *Bus) authenticate(r *http.Request) (*BusClient, []any) {
 }
 
 func (b *Bus) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != BusPath && r.URL.Path != NodePath && r.URL.Path != PublishPath {
+	forward := strings.HasPrefix(r.URL.Path, NodeForwardPrefix)
+	if r.URL.Path != BusPath && r.URL.Path != NodePath && r.URL.Path != PublishPath && !forward {
 		http.NotFound(w, r)
 		return
 	}
@@ -244,6 +245,10 @@ func (b *Bus) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Path == NodePath {
 		b.Nodes.Accept(w, r, client)
+		return
+	}
+	if forward {
+		b.Nodes.forward(w, r, client)
 		return
 	}
 	if r.URL.Path == PublishPath {

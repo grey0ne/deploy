@@ -35,7 +35,7 @@ CENTRIFUGO_IMAGE = 'centrifugo/centrifugo:v6.10.2'
 # Production: built locally and pushed with the project images; the name has no project in it,
 # so every project of the registry namespace refers to the same balancer image. Bump the version
 # with every change of deploy/proxy: dev rebuilds only a missing tag, deployprod rolls out a new one.
-PROXY_VERSION = '0.9.0'
+PROXY_VERSION = '0.10.0'
 DEV_PROXY_IMAGE = f'deploy-proxy:{PROXY_VERSION}'
 # The balancer's metrics (GET /metrics, Prometheus text) on its networks only, never published:
 # the metrics project scrapes `proxy:9090` over prodnet. Reserved for the nodes' ports (proxy/ports_config.go).

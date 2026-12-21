@@ -26,8 +26,10 @@ import (
 type testNode struct {
 	name string
 	// buses: the bus streams the proxy opened (with withBus: the node says "bus").
-	buses    chan *testNodeBus
-	conn     net.Conn
+	buses chan *testNodeBus
+	conn  net.Conn
+	// say: more lines of the control stream (key, unkey), sent while the node is ready.
+	say      chan string
 	draining chan struct{}
 	inFlight atomic.Int64
 	done     chan struct{}
@@ -91,7 +93,7 @@ func upgradeTestNode(t *testing.T, conn net.Conn, path, host, token, name string
 		conn.Close()
 		return nil, fmt.Errorf("upgrade: %s", resp.Status)
 	}
-	n := &testNode{name: name, conn: conn, draining: make(chan struct{}), done: make(chan struct{}), buses: make(chan *testNodeBus, 4)}
+	n := &testNode{name: name, conn: conn, say: make(chan string, 16), draining: make(chan struct{}), done: make(chan struct{}), buses: make(chan *testNodeBus, 4)}
 	h1 := &http.Server{Handler: h}
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -101,10 +103,17 @@ func upgradeTestNode(t *testing.T, conn net.Conn, path, host, token, name string
 				fmt.Fprint(w, "bus\nbus\n") // repeated: still one stream
 			}
 			w.(http.Flusher).Flush()
-			select {
-			case <-n.draining:
-			case <-r.Context().Done():
-				return
+		control:
+			for {
+				select {
+				case line := <-n.say:
+					fmt.Fprint(w, line+"\n")
+					w.(http.Flusher).Flush()
+				case <-n.draining:
+					break control
+				case <-r.Context().Done():
+					return
+				}
 			}
 			fmt.Fprint(w, "draining\n")
 			w.(http.Flusher).Flush()
@@ -199,6 +208,9 @@ func nodeApp(name string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/who", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(w, "%s %s host=%s xff=%s proto=%s", name, r.Proto, r.Host, r.Header.Get("X-Forwarded-For"), r.Header.Get("X-Forwarded-Proto"))
+	})
+	mux.HandleFunc("GET /api/request", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, "%s %s?%s host=%s auth=%q key=%s", name, r.URL.Path, r.URL.RawQuery, r.Host, r.Header.Get("Authorization"), r.Header.Get("X-Node-Key"))
 	})
 	mux.HandleFunc("POST /api/echo", func(w http.ResponseWriter, r *http.Request) {
 		io.Copy(w, r.Body) //nolint:errcheck

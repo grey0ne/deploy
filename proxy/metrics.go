@@ -65,6 +65,12 @@ func observeRequest(listener, host string, status int, duration time.Duration) {
 	}
 }
 
+// observeForward: a request forwarded to the holder of a key (node_keys.go), by its status
+// (503 also when no node held the key, 499 when the caller went away).
+func observeForward(node string, status int) {
+	proxyMetrics.GetOrCreateCounter(fmt.Sprintf(`proxy_node_forwards_total{node=%q,status="%d"}`, node, status)).Inc()
+}
+
 func observeUpstreamError(host string, status int) {
 	proxyMetrics.GetOrCreateCounter(fmt.Sprintf(`proxy_upstream_errors_total{host=%q,status="%d"}`, host, status)).Inc()
 }

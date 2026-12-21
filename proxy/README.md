@@ -206,6 +206,14 @@ Only a client with `remote_nodes: true`, only on a domain whose site routes to `
 (else 403; an unknown token 401). A request of that path without the upgrade is the site's like any
 other. Turning `remote_nodes` off closes its external nodes. Logged `node: ready … external=true`.
 
+Keys and forwarding: a node says `key <k>` / `unkey <k>` on its control stream for what it holds
+(the agent platform: the instance one of its machines is connected to); another node of the same
+client reaches the holder with any request to the bus listener at `/_node/forward/<path>`, its
+token and `X-Node-Key: <k>` — the proxy sends it over the holder's connection as `/<path>`. The last
+announcement wins, a draining or gone node's keys are removed, a request waits up to the hold time
+for a holder, then 503 with `X-Node-Forward-Error: no-key`. Keys are per client and never passed
+through the mesh: every instance connects to every proxy. Protocol: [NODES.md](NODES.md) 10–12.
+
 ## Ports
 
 A file may claim TCP ports for the nodes of its bus clients (`ports`, `ports_config.go`,
@@ -258,6 +266,7 @@ scanners do not multiply the series (`metrics.go`).
 | `proxy_requests_total{listener, host, status}` | every request that reached a handler (`listener` http, https, tunnel); 421/404 of unknown hosts, 413, 404 of no route included |
 | `proxy_request_duration_seconds{listener, host}` | its time (VictoriaMetrics histogram, `vmrange`); upgrades (101) left out |
 | `proxy_upstream_errors_total{host, status}` | the backend failed: 502, 503 (no node), 504, 413 (body over the limit while streaming), 499 (the client went away) |
+| `proxy_node_forwards_total{node, status}` | requests forwarded to the holder of a key (`/_node/forward/`): the holder's status, 503 when no node held the key, 499 when the caller went away |
 | `proxy_connections_closed_total{listener, result}` | `served` (≥ 1 request or an upgrade), `tls_failed` (no handshake: scanners, unknown names, plain HTTP on 443, an empty connection), `bad_request` (bytes but no valid request: net/http answered 400/431 itself, never logged), `empty` (plain HTTP listener: nothing sent) |
 | `proxy_open_connections{listener}` | open now; an upgraded (WebSocket) connection leaves the count |
 | `proxy_tls_handshake_errors_total{reason}` | from net/http's error log (debug level, not printed): `unknown_sni`, `no_sni` (by IP), `not_tls`, `protocol` (old versions, no common cipher), `certificate` (ACME, the client refused ours), `eof`, `timeout`, `other` |

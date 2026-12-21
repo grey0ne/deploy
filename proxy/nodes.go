@@ -72,6 +72,8 @@ type nodeConn struct {
 	inFlight atomic.Int64
 	// busOpen: a bus stream is open (a repeated "bus" opens no second one).
 	busOpen atomic.Bool
+	// keys: the keys the node announced and still holds (node_keys.go), under the registry's mutex.
+	keys map[string]struct{}
 }
 
 func (c *nodeConn) begin() { c.inFlight.Add(1) }
@@ -94,6 +96,8 @@ type NodeRegistry struct {
 	bus   *Bus
 	mu    sync.Mutex
 	nodes map[string][]*nodeConn // by client name
+	// keys: the holder of each announced key, by client name and key (node_keys.go).
+	keys map[string]map[string]*nodeConn
 	// changed is closed (and replaced) whenever a node becomes ready: waiting requests look again.
 	changed chan struct{}
 	next    atomic.Uint64
@@ -101,7 +105,7 @@ type NodeRegistry struct {
 }
 
 func NewNodeRegistry() *NodeRegistry {
-	return &NodeRegistry{nodes: map[string][]*nodeConn{}, changed: make(chan struct{}), hold: nodeHold}
+	return &NodeRegistry{nodes: map[string][]*nodeConn{}, keys: map[string]map[string]*nodeConn{}, changed: make(chan struct{}), hold: nodeHold}
 }
 
 // Count: the nodes of a name by state (for logs and tests).
@@ -205,13 +209,14 @@ func (n *NodeRegistry) accept(w http.ResponseWriter, r *http.Request, client *Bu
 		conn.Close()
 		return
 	}
-	c := &nodeConn{client: client, instance: instance, remote: r.RemoteAddr, external: external, cc: cc, conn: conn}
+	c := &nodeConn{client: client, instance: instance, remote: r.RemoteAddr, external: external, cc: cc, conn: conn, keys: map[string]struct{}{}}
 	n.add(c)
 	defer n.remove(c)
 	n.control(c)
 }
 
-// control reads the node's control stream: "ready", later "draining"; its end is the node's.
+// control reads the node's control stream: "ready", later "draining", "bus", "key <k>" and
+// "unkey <k>" (node_keys.go); its end is the node's.
 func (n *NodeRegistry) control(c *nodeConn) {
 	defer c.close()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -245,6 +250,7 @@ func (n *NodeRegistry) control(c *nodeConn) {
 			}
 		case "draining":
 			c.state.Store(int32(nodeDraining))
+			n.dropKeys(c)
 			slog.Info("node: draining", "node", c.client.Name, "instance", c.instance, "in_flight", c.inFlight.Load())
 			if c.inFlight.Load() == 0 { // else the last end() closes it
 				c.close()
@@ -255,7 +261,13 @@ func (n *NodeRegistry) control(c *nodeConn) {
 			}
 		case "":
 		default:
-			slog.Warn("node: unknown control line", "node", c.client.Name, "line", line)
+			if key, ok := strings.CutPrefix(line, "key "); ok {
+				n.announceKey(c, key)
+			} else if key, ok := strings.CutPrefix(line, "unkey "); ok {
+				n.withdrawKey(c, key)
+			} else {
+				slog.Warn("node: unknown control line", "node", c.client.Name, "line", line)
+			}
 		}
 	}
 }
@@ -293,6 +305,7 @@ func (n *NodeRegistry) add(c *nodeConn) {
 }
 
 func (n *NodeRegistry) remove(c *nodeConn) {
+	n.dropKeys(c)
 	n.mu.Lock()
 	list := n.nodes[c.client.Name]
 	for i, other := range list {

@@ -31,6 +31,7 @@ Raw TCP ports of a service (greymail SMTP/IMAP) are not affected.
 | 3c | SMTP STARTTLS terminated by the proxy (`protocol: smtp`) | done: proxy 0.6.0 (`smtp.go`); greymail drops its own TLS with the pilot |
 | 3d | Pilot greymail (HTTP, bus, SMTP 25 with STARTTLS, IMAPS 993 through the proxy) | in production since 2026-12-14 (proxy 0.6.0, go_utils v0.24.1); the switch cost ~30 s of mail (ports republished on the proxy after the old container stopped) |
 | 3e | Remote nodes: a node on another machine connects over the public HTTPS listener (`https://<its site's domain>/_grey/node`, TLS), the client allowing it with `remote_nodes: true` | done: proxy 0.9.0 (`AcceptRemote`, `TestRemoteNode`), go_utils `nodex` with an https `NODE_URL`; first user greyci (ci.grey.one) |
+| 3f | Keys and forwarding: a node names what it holds (`key <k>` / `unkey <k>` on the control stream); another node of the same client sends a request to the holder through the internal listener (`/_node/forward/…`, `X-Node-Key`); every instance connects to every proxy (several `NODE_URLS`), so each proxy knows every key | proxy 0.10.0 (`node_keys.go`, `node_keys_test.go`); go_utils v0.54.0 (`nodex.Announce`/`Withdraw`, `Forwarder`, `NODE_URL` listing several balancers; checked end to end with the real proxy: a forwarded SSE stream to the holder, `ErrNoHolder` after the hold); deploy still sets one `NODE_URL` (one server); first user the agent platform (its machines connected to one of its instances) |
 | 4 | Metrics and `/health`: metrics over the connection, `http_sd_configs` from the balancer for VictoriaMetrics, `/health` answered from the registry; no METRICS_ADDR listener | planned |
 | 5 | Every Go project; remove `httpx.Serve`, `metricsx.Serve` and the Go `upstream:` routes | planned |
 | 6 | Python projects: stay on HTTP upstreams, or an ASGI adapter | to decide |
@@ -166,5 +167,29 @@ Findings that shape the design:
    HTTPS listener: `GET /_grey/node` on a domain of its site (SNI and `Host`), HTTP/1.1 (ALPN
    `http/1.1`). The proxy accepts it only for a bus client with `remote_nodes: true` whose file
    routes that domain to `node: <client>` (403 otherwise, 401 for an unknown token); the rest is 1–8.
+10. Keys. A node names on its control stream what it holds — `key <k>` and `unkey <k>`, `k` by the
+   rule of the bus's channel names (dot-separated `[a-z0-9_-]` segments, at most 200 bytes; others
+   are logged and ignored), at most 100 000 per connection. Keys belong to the bus client: a node
+   never reaches another client's keys. The last announcement wins (the thing held moved to another
+   instance before the old one noticed); `unkey` and the end of a connection remove only the keys
+   that connection still holds; `draining` removes the node's keys at once. A proxy without keys
+   (before 0.10.0) logs the lines as unknown and ignores them. The node announces its keys again
+   after every reconnect.
+11. Forwarding. A node of the client sends any request to the internal listener at
+   `/_node/forward/<path>` with its token (`Authorization: Bearer`) and `X-Node-Key: <k>`; the proxy
+   sends it over the connection holding `k` with the path `/<path>` (query kept, `Authorization`
+   removed, `Host` `<client>.node`), full duplex, streamed both ways, without a timeout of its own
+   (the caller ends it). No ready holder within the hold time (10 s): 503 with
+   `X-Node-Forward-Error: no-key` (a 503 of the holder itself has no such header); a bad or missing
+   key 400; upgrades are not forwarded (400). The proxy vouches for nothing: the holder treats a
+   forwarded request as any other and authenticates the caller itself (the service's own secret).
+   Metric `proxy_node_forwards_total{node, status}`.
+12. Several proxies. Every instance of a service connects to every proxy it may be reached through
+   (the proxy of its server over the internal listener, the others as a remote node, 9.; nodex:
+   `NODE_URL` lists them separated by spaces, its own proxy first), so each
+   proxy knows every key of the client by itself and forwards with no help of the mesh; keys are
+   never passed between proxies. The bus is carried on one connection only (the proxy of the
+   instance's server): the mesh delivers the messages to the others, a second bus stream would
+   deliver each twice.
    The listener's header timeout is cleared on the hijacked connection; the pings (30 s) detect a
    node gone without closing, the node reconnects after a lost connection (nodex: up to 5 s).
