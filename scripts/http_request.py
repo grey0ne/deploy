@@ -8,6 +8,10 @@ import urllib.error
 import urllib.request
 import json
 
+# Seconds a request may take (connecting and each read): without it a server that never answers
+# (Sentry once held a deploy for an hour) blocks the command forever.
+DEFAULT_TIMEOUT = 30
+
 
 class Response(NamedTuple):
     body: str
@@ -31,6 +35,7 @@ def request(
     method: str = "GET",
     data_as_json: bool = True,
     error_count: int = 0,
+    timeout: float = DEFAULT_TIMEOUT,
 ) -> Response:
     # HTTP Request based on urllib to get rid of external dependencies
     if not url.casefold().startswith("http"):
@@ -61,7 +66,7 @@ def request(
     )
 
     try:
-        with urllib.request.urlopen(httprequest) as httpresponse:
+        with urllib.request.urlopen(httprequest, timeout=timeout) as httpresponse:
             response = Response(
                 headers=httpresponse.headers,
                 status=httpresponse.status,
