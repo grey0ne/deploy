@@ -32,6 +32,7 @@ Rules for the code of every project built on this module (copy them into the pro
 
 - A change deployed through greyci (`https://ci.grey.one`, `pc deployprod --no-bump`) carries its own version: bump the last number of `environment/version` and commit it with the change before asking for the deploy. A `pc deployprod` run by hand still bumps and commits it itself.
 - JavaScript is always enabled in the browser. Pages may depend on it (htmx, form auto-submit, client-side widgets); never add `<noscript>` fallbacks or keep extra controls (submit buttons, links) only for visitors without JS.
+- Pages follow go_utils' `BEST_PRACTICES.md` (read it before writing or changing a page). Above all: no inline forms. A list of records shows rows to read, each with an **Edit** button, and one **Add** button above it; the new and edit forms open in a modal dialog over the list (`httpx.Dialog`: `GET …/new`, `GET …/{id}/edit` answer htmx with the dialog's content, `httpx.InDialog`, and anything else with a page of their own; success is `httpx.DialogDone`), never a form always open below the list or an editing form in its rows. A record's page shows its values read-only with **Edit**. An inline form only when the task explicitly asks for one, with a comment next to it saying so.
 
 ## Contents
 
