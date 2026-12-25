@@ -189,7 +189,7 @@ class DeployTest(unittest.TestCase):
         for p in patches:
             p.start()
         self.addCleanup(mock.patch.stopall)
-        deploy_remote.deploy_remote(*([instance] if instance else []))
+        deploy_remote.deploy_remote([instance] if instance else [])
         return node, supervisor
 
     def test_local_run(self) -> None:
@@ -239,11 +239,11 @@ class DeployTest(unittest.TestCase):
     def test_named_installation_needs_its_file(self) -> None:
         with mock.patch.object(deploy_remote, 'REMOTE_ENV_FILE', '/nonexistent/env.remote'):
             with self.assertRaisesRegex(EnvConfigError, 'env.remote.other is required'):
-                deploy_remote.deploy_remote('other')
+                deploy_remote.deploy_remote(['other'])
         with self.assertRaisesRegex(EnvConfigError, 'lower-case'):
-            deploy_remote.deploy_remote('Bad Name')
+            deploy_remote.deploy_remote(['Bad Name'])
         with self.assertRaisesRegex(EnvConfigError, 'usage'):
-            deploy_remote.deploy_remote('a', 'b')
+            deploy_remote.deploy_remote(['a', 'b'])
 
     def test_not_running(self) -> None:
         with self.assertRaisesRegex(EnvConfigError, 'does not run'):

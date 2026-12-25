@@ -320,7 +320,8 @@ def check_running(machine: Machine, goos: str, label: str, directory: str, settl
         raise EnvConfigError(f'{label} does not run on {machine.name}; the end of {directory}/logs/app.log:\n{log}')
 
 
-def deploy_remote(*args: str) -> None:
+def deploy_remote(args: list[str] | None = None) -> None:
+    args = args or []
     if len(args) > 1:
         raise EnvConfigError('usage: pc deployremote [name]')
     name = args[0] if args else ''
