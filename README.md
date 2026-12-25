@@ -646,8 +646,11 @@ by `pc deployprod`.
    variables above as `export NAME='value'`, mode 0600; the version of environment/version, not
    bumped);
 3. on macOS the app bundle `<title>.app`: its `Info.plist` (a background app, `LSUIElement`), the
-   launcher `Contents/MacOS/<title>` (`cd REMOTE_DIR && . ./env.sh && exec ./app`), the icon made there
-   (`sips`, `iconutil`), an ad hoc signature; the bundle of another title is removed;
+   program `Contents/MacOS/<title>` (a copy of `app`: the process is named after the title and
+   Activity Monitor shows the bundle's name and icon), the launcher `Contents/Resources/<title>`
+   (`cd REMOTE_DIR && . ./env.sh && exec ./<title>.app/Contents/MacOS/<title>`), the icon made there
+   (`sips`, `iconutil`), an ad hoc signature, registered with LaunchServices; the bundle of another
+   title is removed;
 4. the restart under the machine's supervisor — a launchd agent `one.grey.<project>` on macOS
    (`~/Library/LaunchAgents`, `ProgramArguments`: the bundle's launcher, `AssociatedBundleIdentifiers`), a systemd user unit on Linux (`loginctl enable-linger` so it runs
    without a login) — `/bin/sh -c '. ./env.sh && exec ./app'`, output in `logs/app.log`;

@@ -104,10 +104,12 @@ class FilesTest(unittest.TestCase):
         self.assertEqual(plist['Label'], 'one.grey.demo')
         # macOS names the background item after this file and its bundle, not "sh"
         self.assertEqual(plist['ProgramArguments'],
-                         ['/Users/ci/grey/demo/Demo Worker.app/Contents/MacOS/Demo Worker'])
+                         ['/Users/ci/grey/demo/Demo Worker.app/Contents/Resources/Demo Worker'])
         self.assertEqual(plist['AssociatedBundleIdentifiers'], ['one.grey.demo'])
-        self.assertEqual(deploy_remote.launcher_script('/Users/ci/grey/demo').splitlines()[-1],
-                         'cd /Users/ci/grey/demo && . ./env.sh && exec ./app')
+        # the process is the bundle's executable: Activity Monitor shows its title and icon
+        self.assertEqual(deploy_remote.launcher_script('/Users/ci/grey/demo', 'Demo Worker').splitlines()[-1],
+                         "cd /Users/ci/grey/demo && . ./env.sh && exec './Demo Worker.app/Contents/MacOS/Demo Worker'")
+        self.assertEqual(deploy_remote.start_command('/home/ci/grey/demo'), 'cd /home/ci/grey/demo && . ./env.sh && exec ./app')
         info = plistlib.loads(deploy_remote.info_plist('one.grey.demo', 'Demo Worker', '1.2.3', icon=True))
         self.assertEqual((info['CFBundleIdentifier'], info['CFBundleName'], info['CFBundleExecutable'], info['CFBundleIconFile']),
                          ('one.grey.demo', 'Demo Worker', 'Demo Worker', 'icon'))
@@ -216,11 +218,16 @@ class DeployTest(unittest.TestCase):
         })
         bundle = os.path.join(node, 'Demo Worker.app', 'Contents')
         self.assertEqual(sorted(os.listdir(node)), ['Demo Worker.app', 'app', 'env.sh', 'logs', 'service.new'])
-        launcher = os.path.join(bundle, 'MacOS', 'Demo Worker')
+        launcher = os.path.join(bundle, 'Resources', 'Demo Worker')
         self.assertTrue(os.access(launcher, os.X_OK))
+        # the program itself, a copy of app: the process is named after the title
+        program = os.path.join(bundle, 'MacOS', 'Demo Worker')
+        with open(program) as f, open(os.path.join(node, 'app')) as g:
+            self.assertEqual(f.read(), g.read())
+        self.assertTrue(os.access(program, os.X_OK))
         # the icon of the launcher file itself: Login Items shows it
         self.assertIn('com.apple.ResourceFork', subprocess.run(['xattr', launcher], capture_output=True, text=True).stdout)
-        self.assertEqual(sorted(os.listdir(os.path.join(bundle, 'Resources'))), ['icon.icns'])
+        self.assertEqual(sorted(os.listdir(os.path.join(bundle, 'Resources'))), ['Demo Worker', 'icon.icns'])
         with open(os.path.join(bundle, 'Info.plist'), 'rb') as f:
             self.assertEqual(plistlib.load(f)['CFBundleExecutable'], 'Demo Worker')
 
