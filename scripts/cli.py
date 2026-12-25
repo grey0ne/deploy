@@ -144,8 +144,9 @@ COMMANDS: tuple[Command, ...] = (
             'scripts.deploy_production:deploy_production', group='Production', env='prod'),
     command('deployremote', 'Install the program of deploy.json "remote" (e.g. a CI worker) on the machine REMOTE_MACHINE '
             'of env.remote ("local" or user@host; launchd or systemd --user, in REMOTE_DIR, default ~/grey/<project>) with '
-            'env.remote as its environment (nothing of env.prod); the server is not touched',
-            'scripts.deploy_remote:deploy_remote', group='Production', env='remote', takes_args=False),
+            'env.remote as its environment (nothing of env.prod); the server is not touched. '
+            'pc deployremote <name>: another installation, of env.remote.<name> (service one.grey.<project>.<name>)',
+            'scripts.deploy_remote:deploy_remote', group='Production'),
     command('removeprod', 'Remove the project runtime from the server (stack, proxy sites, env files, images); '
             'keeps the database, S3 and backend_data: pc removeprod [--yes]',
             'scripts.remove_production:remove_production', group='Production', env='prod'),

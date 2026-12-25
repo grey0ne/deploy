@@ -15,11 +15,18 @@ app bundle ``<title>.app`` in ``REMOTE_DIR`` (remote.title, default the project'
 remote.icon, made there with sips and iconutil; signed ad hoc): macOS names a background item after
 its executable (the notification) and its bundle (Login Items), so people see the title, not "sh".
 
+A machine may run several installations of the program (e.g. two nodes of different owners):
+``pc deployremote <name>`` installs the one of environment/env.remote.<name> — the service
+``one.grey.<project>.<name>``, the directory ``~/grey/<project>-<name>`` by default, the title
+"<title> (<name>)" — next to the unnamed one of env.remote, which ``pc deployremote`` keeps
+installing as before.
+
 Steps: gofmt, the build, the files, the restart, then a check that the service still runs a few
 seconds later. The version is the one in environment/version.
 """
 import os
 import plistlib
+import re
 import shlex
 import subprocess
 import tempfile
@@ -36,6 +43,8 @@ from scripts.printing import print_status
 from scripts.release import read_version
 
 MACHINE_VAR = 'REMOTE_MACHINE'
+# The name of an installation (pc deployremote <name>): its env file's suffix, its service's.
+NAME_RE = re.compile(r'^[a-z0-9][a-z0-9-]{0,31}$')
 DIR_VAR = 'REMOTE_DIR'
 LOCAL = 'local'
 # launchd's and systemd's wait for the program to stop after SIGTERM (a CI worker stops its build).
@@ -88,20 +97,35 @@ def machine_from(values: dict[str, str]) -> Machine:
     return Machine(None if target == LOCAL else target)
 
 
-def remote_dir(values: dict[str, str]) -> str:
+def remote_dir(values: dict[str, str], name: str = '') -> str:
     """The directory on the machine, for its shell (``~`` expanded there)."""
-    directory = values.get(DIR_VAR, '').strip() or f'~/grey/{project_env.project_name}'
+    default = f'~/grey/{project_env.project_name}' + (f'-{name}' if name else '')
+    directory = values.get(DIR_VAR, '').strip() or default
     if any(c in directory for c in ' \'"$`\\'):
         raise EnvConfigError(f'{DIR_VAR}: a path without spaces, quotes or $ expected, got {directory!r}')
     return directory
 
 
-def service_label(project: str) -> str:
-    return f'one.grey.{project}'
+def service_label(project: str, name: str = '') -> str:
+    return f'one.grey.{project}' + (f'.{name}' if name else '')
 
 
-def title_of(remote: RemoteConfig) -> str:
-    return remote.title or project_env.project_name
+def title_of(remote: RemoteConfig, name: str = '') -> str:
+    title = remote.title or project_env.project_name
+    return f'{title} ({name})' if name else title
+
+
+def env_file_of(name: str) -> str:
+    """The env file of an installation: env.remote, or env.remote.<name>."""
+    if not name:
+        return REMOTE_ENV_FILE
+    if not NAME_RE.match(name):
+        raise EnvConfigError(f'pc deployremote <name>: lower-case letters, digits and hyphens, up to 32; got {name!r}')
+    path = f'{REMOTE_ENV_FILE}.{name}'
+    if not os.path.isfile(path):
+        raise EnvConfigError(f'{path} is required for pc deployremote {name} '
+                             f'(a copy of {os.path.basename(REMOTE_ENV_FILE)}.example to fill in)')
+    return path
 
 
 def check_remote_config(remote: RemoteConfig) -> None:
@@ -296,7 +320,17 @@ def check_running(machine: Machine, goos: str, label: str, directory: str, settl
         raise EnvConfigError(f'{label} does not run on {machine.name}; the end of {directory}/logs/app.log:\n{log}')
 
 
-def deploy_remote() -> None:
+def deploy_remote(*args: str) -> None:
+    if len(args) > 1:
+        raise EnvConfigError('usage: pc deployremote [name]')
+    name = args[0] if args else ''
+    env_file = env_file_of(name)
+    base = parse_env_file(BASE_ENV_FILE)
+    values = parse_env_file(env_file, base)
+    # the program's environment for this process too (the build); it belongs to production:
+    # deploy.json sections limited to prod stay on
+    os.environ.update({**base, **values})
+    os.environ['DEPLOY_ENV'] = 'prod'
     config = get_deploy_config()
     check_remote_config(config.remote)
     print_status('Checking the Go sources with gofmt')
@@ -304,15 +338,14 @@ def deploy_remote() -> None:
     icon = os.path.join(PROJECT_DIR, config.remote.icon) if config.remote.icon else ''
     if icon and not os.path.isfile(icon):
         raise EnvConfigError(f'deploy.json remote.icon: {config.remote.icon} is not a file of the project')
-    base = parse_env_file(BASE_ENV_FILE)
-    values = parse_env_file(REMOTE_ENV_FILE, base)
     machine = machine_from(values)
-    directory = machine.run(f'mkdir -p {remote_dir(values)}/logs && cd {remote_dir(values)} && pwd', capture=True).strip()
+    where = remote_dir(values, name)
+    directory = machine.run(f'mkdir -p {where}/logs && cd {where} && pwd', capture=True).strip()
     goos, goarch = go_platform(machine.run('uname -sm', capture=True).strip())
     version = read_version()
     project = project_env.project_name
-    label = service_label(project)
-    title = title_of(config.remote)
+    label = service_label(project, name)
+    title = title_of(config.remote, name)
     print_status(f'Installing {project} {config.remote.main} {version} on {machine.name}: {directory}')
 
     q = shlex.quote(directory)

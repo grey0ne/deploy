@@ -61,6 +61,9 @@ class MachineTest(unittest.TestCase):
         with self.assertRaises(EnvConfigError):
             deploy_remote.machine_from({})
         self.assertEqual(deploy_remote.remote_dir({}), f'~/grey/{project_env.project_name}')
+        self.assertEqual(deploy_remote.remote_dir({}, 'personal'), f'~/grey/{project_env.project_name}-personal')
+        self.assertEqual(deploy_remote.service_label('demo', 'personal'), 'one.grey.demo.personal')
+        self.assertEqual(deploy_remote.title_of(RemoteConfig(enabled=True, main='./x', title='Node'), 'personal'), 'Node (personal)')
         with self.assertRaises(EnvConfigError):
             deploy_remote.remote_dir({'REMOTE_DIR': '~/a b'})
 
@@ -135,7 +138,7 @@ class DeployTest(unittest.TestCase):
     """The whole run on this computer as the machine: the supervisor mocked; nothing of the server."""
 
     def run_deploy(self, running: bool, remote: RemoteConfig = REMOTE.remote,
-                   files: dict[str, str] | None = None) -> tuple[str, list[str]]:
+                   files: dict[str, str] | None = None, instance: str = '') -> tuple[str, list[str]]:
         tmp = tempfile.mkdtemp()
         for name, content in (files or {}).items():
             with open(os.path.join(tmp, name), 'w') as f:
@@ -145,7 +148,7 @@ class DeployTest(unittest.TestCase):
         node = os.path.join(tmp, 'node')
         with open(base, 'w') as f:
             f.write('PROJECT_NAME=demo\nGREY_PROJECTS=x\n')
-        with open(remote_env, 'w') as f:
+        with open(remote_env + (f'.{instance}' if instance else ''), 'w') as f:
             f.write(f"REMOTE_MACHINE=local\nREMOTE_DIR={node}\nWORKER_TOKEN='s p'\n")
         supervisor: list[str] = []
 
@@ -169,6 +172,7 @@ class DeployTest(unittest.TestCase):
         patches = [
             mock.patch.object(deploy_remote, 'BASE_ENV_FILE', base),
             mock.patch.object(deploy_remote, 'REMOTE_ENV_FILE', remote_env),
+            mock.patch.dict(os.environ),  # deploy_remote loads the program's environment
             mock.patch('scripts.env_files.PROD_ENV_FILE', os.path.join(tmp, 'absent')),
             mock.patch.object(deploy_remote, 'get_deploy_config', return_value=DeployConfig(remote=remote)),
             mock.patch.object(deploy_remote, 'PROJECT_DIR', tmp),
@@ -185,7 +189,7 @@ class DeployTest(unittest.TestCase):
         for p in patches:
             p.start()
         self.addCleanup(mock.patch.stopall)
-        deploy_remote.deploy_remote()
+        deploy_remote.deploy_remote(*([instance] if instance else []))
         return node, supervisor
 
     def test_local_run(self) -> None:
@@ -222,6 +226,24 @@ class DeployTest(unittest.TestCase):
         remote = RemoteConfig(enabled=True, main='./cmd/worker', icon='absent.svg')
         with self.assertRaisesRegex(EnvConfigError, 'absent.svg'):
             self.run_deploy(running=True, remote=remote)
+
+    def test_named_installation(self) -> None:
+        # pc deployremote personal: env.remote.personal, its own service and title
+        node, supervisor = self.run_deploy(running=True, instance='personal')
+        self.assertIn('one.grey.demo.personal', supervisor[0])
+        with open(os.path.join(node, 'env.sh')) as f:
+            self.assertIn("export WORKER_TOKEN='s p'", f.read())
+        if os.uname().sysname == 'Darwin':
+            self.assertIn('demo (personal).app', os.listdir(node))
+
+    def test_named_installation_needs_its_file(self) -> None:
+        with mock.patch.object(deploy_remote, 'REMOTE_ENV_FILE', '/nonexistent/env.remote'):
+            with self.assertRaisesRegex(EnvConfigError, 'env.remote.other is required'):
+                deploy_remote.deploy_remote('other')
+        with self.assertRaisesRegex(EnvConfigError, 'lower-case'):
+            deploy_remote.deploy_remote('Bad Name')
+        with self.assertRaisesRegex(EnvConfigError, 'usage'):
+            deploy_remote.deploy_remote('a', 'b')
 
     def test_not_running(self) -> None:
         with self.assertRaisesRegex(EnvConfigError, 'does not run'):

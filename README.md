@@ -654,3 +654,9 @@ by `pc deployprod`.
 5. the service must still run 5 s later (else the end of its log is shown).
 
 The machine needs no port open: the program only dials out.
+
+Several installations on one machine (e.g. two nodes of different owners): `pc deployremote <name>`
+installs the one of `environment/env.remote.<name>` (same format; a name of lower-case letters,
+digits and hyphens) — the service `one.grey.<project>.<name>`, `REMOTE_DIR` by default
+`~/grey/<project>-<name>`, the title "<title> (<name>)". `pc deployremote` alone is the unnamed one
+of env.remote, as before; each is updated by its own command.
