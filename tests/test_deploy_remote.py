@@ -128,6 +128,8 @@ class FilesTest(unittest.TestCase):
         mac = deploy_remote.restart_script('darwin', 'one.grey.demo', '/d', '/d/service.new')
         self.assertIn('launchctl bootout "gui/$(id -u)/one.grey.demo"', mac)
         self.assertIn('launchctl bootstrap', mac)
+        # launchd may still be removing the booted-out agent: bootstrap is retried
+        self.assertIn('launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/one.grey.demo.plist" && exit 0', mac)
         linux = deploy_remote.restart_script('linux', 'one.grey.demo', '/d', '/d/service.new')
         self.assertIn('systemctl --user restart one.grey.demo.service', linux)
         self.assertIn('launchctl print', deploy_remote.status_script('darwin', 'one.grey.demo'))
@@ -162,7 +164,7 @@ class DeployTest(unittest.TestCase):
         def run(self_: deploy_remote.Machine, script: str, capture: bool = False) -> str:
             if 'launchctl' in script or 'systemctl' in script:
                 supervisor.append(script)
-                if 'print' in script or 'is-active' in script:
+                if 'state = running' in script or 'is-active' in script:  # the status, not the restart's wait
                     if not running:
                         raise subprocess.CalledProcessError(1, 'status')
                     return ''

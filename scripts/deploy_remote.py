@@ -49,6 +49,8 @@ DIR_VAR = 'REMOTE_DIR'
 LOCAL = 'local'
 # launchd's and systemd's wait for the program to stop after SIGTERM (a CI worker stops its build).
 STOP_TIMEOUT = 30
+# launchd's removal of a booted-out agent: bootstrap retried this many times, a second apart.
+BOOTSTRAP_TRIES = 10
 # The service must still run this long after the restart (a bad env.sh exits at once).
 SETTLE_SECONDS = 5
 # Given to the program from env.base.
@@ -279,8 +281,17 @@ def restart_script(goos: str, label: str, directory: str, service_file: str) -> 
             'set -e',
             'mkdir -p "$HOME/Library/LaunchAgents"',
             f'mv {service_file} "{plist}"',
-            # bootout waits for the program to exit (ExitTimeOut)
+            # bootout waits for the program to exit (ExitTimeOut), but launchd may still be
+            # removing the service: bootstrap then fails (5: Input/output error) — wait for it
             f'launchctl bootout "gui/$(id -u)/{label}" 2>/dev/null || true',
+            f'for i in $(seq {BOOTSTRAP_TRIES}); do',
+            f'  launchctl print "gui/$(id -u)/{label}" >/dev/null 2>&1 || break',
+            '  sleep 1',
+            'done',
+            f'for i in $(seq {BOOTSTRAP_TRIES}); do',
+            f'  launchctl bootstrap "gui/$(id -u)" "{plist}" && exit 0',
+            '  sleep 1',
+            'done',
             f'launchctl bootstrap "gui/$(id -u)" "{plist}"',
         ])
     unit = f'$HOME/.config/systemd/user/{label}.service'
