@@ -65,7 +65,7 @@ REGISTRY_USERNAME=<GitHub user>
 REGISTRY_PASSWORD=<GitHub token with write:packages>
 SENTRY_RELEASE_TOKEN=<Sentry organization token>
 DO_TOKEN=<DigitalOcean API token (custom scopes: also spaces_key create/read/delete for `pc spaces`)>
-GREYID_ADMIN_TOKEN=<token of the Grey ID admin API: `pc execprod api-token create deploy` in the greyid project>
+GREYID_ADMIN_TOKEN=<token of the Grey ID admin API: an administrator's personal token from https://id.grey.one/tokens>
 DO_KEY_FINGERPRINT=<SSH key of new droplets>   # optional, not a secret
 ```
 

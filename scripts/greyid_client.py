@@ -4,7 +4,8 @@ Projects sign their users in with Grey ID (https://id.grey.one). A project that 
 ``GREYID_CLIENT_ID`` line in env.prod, or deploy.json ``greyid.enabled``) and has no
 ``GREYID_CLIENT_SECRET`` yet gets a confidential client ``PROJECT_NAME`` created through the
 admin API of Grey ID (``POST /api/clients``, bearer token ``GREYID_ADMIN_TOKEN`` from
-~/environment/env.deploy), with the redirect URIs ``https://PROJECT_DOMAIN`` + each of
+~/environment/env.deploy: a personal access token of an administrator, issued at
+https://id.grey.one/tokens), with the redirect URIs ``https://PROJECT_DOMAIN`` + each of
 deploy.json ``greyid.redirect_paths``. The client id and the secret (shown by Grey ID only once)
 are written into env.prod; ``deployprod`` then hands them to the containers.
 
@@ -33,6 +34,8 @@ from scripts.paths import DEPLOY_ENV_FILE, DEV_ENV_FILE, PROD_ENV_FILE
 from scripts.printing import print_error, print_status, print_warning
 
 DEFAULT_API_URL = 'https://id.grey.one'
+# Where an administrator of Grey ID issues the token (GREYID_ADMIN_TOKEN).
+TOKENS_PAGE = f'{DEFAULT_API_URL}/tokens'
 
 
 class GreyIDClientError(Exception):
@@ -105,8 +108,8 @@ def ensure_client(
         return Result(False, f'GREYID_CLIENT_SECRET is already in {env_name}: the Grey ID client is not touched')
     if not token:
         raise GreyIDClientError(
-            f'GREYID_ADMIN_TOKEN is not set in {DEPLOY_ENV_FILE}. Create one in the greyid project: '
-            '`pc execprod api-token create deploy`, then add GREYID_ADMIN_TOKEN=<token> to that file'
+            f'GREYID_ADMIN_TOKEN is not set in {DEPLOY_ENV_FILE}. Create one at {TOKENS_PAGE} '
+            '(signed in as an administrator of Grey ID), then add GREYID_ADMIN_TOKEN=<token> to that file'
         )
     payload = client_request(project_name, domain, config, client_name)
     status, body = post_client(api_url, token, payload)
@@ -130,8 +133,11 @@ def rotate_command(env_name: str) -> str:
 
 def _api_error(status: int, description: str) -> GreyIDClientError:
     if status == 401:
-        return GreyIDClientError(f'Grey ID rejected GREYID_ADMIN_TOKEN ({description}): create a new token with '
-                                 '`pc execprod api-token create <name>` in the greyid project')
+        return GreyIDClientError(f'Grey ID rejected GREYID_ADMIN_TOKEN ({description}): create a new token at '
+                                 f'{TOKENS_PAGE} (signed in as an administrator of Grey ID)')
+    if status == 403:
+        return GreyIDClientError(f'Grey ID refused GREYID_ADMIN_TOKEN ({description}): its owner is no longer an '
+                                 f'administrator of Grey ID; create a token at {TOKENS_PAGE} as one')
     return GreyIDClientError(f'Grey ID answered {status}: {description}')
 
 
